@@ -1,0 +1,30 @@
+const { unauthorized, forbidden, badRequest } = require('../lib/errors');
+
+/**
+ * API Gateway đã xác thực JWT và chuyển tiếp danh tính qua header:
+ *   x-user-id, x-user-role, x-user-email
+ * Service chỉ nhận request từ mạng nội bộ nên tin tưởng các header này.
+ */
+function requireUser(req, res, next) {
+  const id = req.header('x-user-id');
+  if (!id) return next(unauthorized('Missing user identity'));
+  req.user = { id, role: req.header('x-user-role'), email: req.header('x-user-email') };
+  next();
+}
+
+const requireRole = (...roles) => (req, res, next) => {
+  if (!req.user || !roles.includes(req.user.role)) return next(forbidden('Insufficient permission'));
+  next();
+};
+
+const validate = (schema, source = 'body') => (req, res, next) => {
+  const result = schema.safeParse(req[source]);
+  if (!result.success) {
+    const details = result.error.issues.map((i) => ({ field: i.path.join('.'), message: i.message }));
+    return next(badRequest('Validation failed', details));
+  }
+  req.validated = result.data;
+  next();
+};
+
+module.exports = { requireUser, requireRole, validate };

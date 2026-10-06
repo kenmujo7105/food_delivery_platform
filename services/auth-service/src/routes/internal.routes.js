@@ -1,0 +1,17 @@
+const express = require('express');
+const users = require('../repositories/user.repository');
+const { notFound } = require('../lib/errors');
+
+/**
+ * API nội bộ: chỉ dành cho service-to-service (vd: Notification lấy email người dùng).
+ * API Gateway KHÔNG định tuyến /internal ra bên ngoài.
+ */
+const router = express.Router();
+
+router.get('/users/:id', async (req, res) => {
+  const user = await users.findById(req.params.id);
+  if (!user) throw notFound('User not found');
+  res.json(users.toUser(user));
+});
+
+module.exports = router;

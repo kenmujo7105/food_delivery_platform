@@ -1,0 +1,205 @@
+openapi: 3.0.3
+info:
+  title: Restaurant Service
+  version: 1.0.0
+  description: Quản lý nhà hàng, thực đơn và tìm kiếm. Lưu trữ trên MongoDB.
+servers:
+  - url: /api
+    description: Qua API Gateway
+tags:
+  - name: Restaurants
+  - name: Menu
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    RestaurantId:
+      in: path
+      name: id
+      required: true
+      schema: { type: string }
+  schemas:
+    Restaurant:
+      type: object
+      properties:
+        id: { type: string }
+        ownerId: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        address: { type: string }
+        phone: { type: string }
+        imageUrl: { type: string }
+        cuisines: { type: array, items: { type: string } }
+        rating: { type: number }
+        ratingCount: { type: integer }
+        deliveryFee: { type: integer }
+        minOrder: { type: integer }
+        estimatedDeliveryMinutes: { type: integer }
+        isOpen: { type: boolean }
+        status: { type: string, enum: [pending, approved, rejected, suspended] }
+    RestaurantInput:
+      type: object
+      required: [name, address]
+      properties:
+        name: { type: string, example: Bún Bò Huế O Xuân }
+        description: { type: string }
+        address: { type: string, example: 10 Trần Hưng Đạo, Q.5, TP.HCM }
+        phone: { type: string, example: '0281234567' }
+        imageUrl: { type: string }
+        cuisines: { type: array, items: { type: string }, example: [Bún, Món Việt] }
+        deliveryFee: { type: integer, example: 15000 }
+        minOrder: { type: integer, example: 0 }
+        estimatedDeliveryMinutes: { type: integer, example: 25 }
+    MenuItem:
+      type: object
+      properties:
+        id: { type: string }
+        restaurantId: { type: string }
+        name: { type: string }
+        description: { type: string }
+        price: { type: integer }
+        imageUrl: { type: string }
+        category: { type: string }
+        isAvailable: { type: boolean }
+    MenuItemInput:
+      type: object
+      required: [name, price]
+      properties:
+        name: { type: string, example: Bún bò đặc biệt }
+        description: { type: string }
+        price: { type: integer, example: 65000 }
+        imageUrl: { type: string }
+        category: { type: string, example: Bún }
+        isAvailable: { type: boolean }
+paths:
+  /restaurants:
+    get:
+      tags: [Restaurants]
+      summary: Tìm kiếm / liệt kê nhà hàng (public)
+      parameters:
+        - { in: query, name: search, schema: { type: string } }
+        - { in: query, name: cuisine, schema: { type: string } }
+        - { in: query, name: status, description: Chỉ admin, schema: { type: string } }
+        - { in: query, name: sort, schema: { type: string, enum: [rating, newest, deliveryFee] } }
+        - { in: query, name: page, schema: { type: integer, default: 1 } }
+        - { in: query, name: limit, schema: { type: integer, default: 12 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Restaurant' } }
+                  total: { type: integer }
+                  page: { type: integer }
+                  limit: { type: integer }
+    post:
+      tags: [Restaurants]
+      summary: Tạo nhà hàng (chủ quán) - trạng thái chờ duyệt
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/RestaurantInput' } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Restaurant' } } } }
+  /restaurants/cuisines:
+    get:
+      tags: [Restaurants]
+      summary: Danh sách loại ẩm thực
+      responses:
+        '200': { description: OK }
+  /restaurants/mine:
+    get:
+      tags: [Restaurants]
+      summary: Nhà hàng của tôi (chủ quán)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+  /restaurants/{id}:
+    parameters: [{ $ref: '#/components/parameters/RestaurantId' }]
+    get:
+      tags: [Restaurants]
+      summary: Chi tiết nhà hàng
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Restaurant' } } } }
+        '404': { description: Not found }
+    put:
+      tags: [Restaurants]
+      summary: Cập nhật nhà hàng (chủ quán / admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content: { application/json: { schema: { $ref: '#/components/schemas/RestaurantInput' } } }
+      responses:
+        '200': { description: OK }
+  /restaurants/{id}/open:
+    parameters: [{ $ref: '#/components/parameters/RestaurantId' }]
+    patch:
+      tags: [Restaurants]
+      summary: Mở / đóng cửa
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { isOpen: { type: boolean } } } } }
+      responses:
+        '200': { description: OK }
+  /restaurants/{id}/status:
+    parameters: [{ $ref: '#/components/parameters/RestaurantId' }]
+    patch:
+      tags: [Restaurants]
+      summary: Duyệt / từ chối / đình chỉ (admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: string, enum: [pending, approved, rejected, suspended] }
+      responses:
+        '200': { description: OK }
+  /restaurants/{id}/menu:
+    parameters: [{ $ref: '#/components/parameters/RestaurantId' }]
+    get:
+      tags: [Menu]
+      summary: Thực đơn của nhà hàng
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/MenuItem' } } } } }
+    post:
+      tags: [Menu]
+      summary: Thêm món (chủ quán)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/MenuItemInput' } } }
+      responses:
+        '201': { description: Created }
+  /menu-items/{id}:
+    parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+    put:
+      tags: [Menu]
+      summary: Sửa món
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content: { application/json: { schema: { $ref: '#/components/schemas/MenuItemInput' } } }
+      responses:
+        '200': { description: OK }
+    delete:
+      tags: [Menu]
+      summary: Xoá món
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Deleted }
+  /menu-items/{id}/availability:
+    parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+    patch:
+      tags: [Menu]
+      summary: Bật / tắt còn bán
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { isAvailable: { type: boolean } } } } }
+      responses:
+        '200': { description: OK }
