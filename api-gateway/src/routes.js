@@ -12,6 +12,11 @@ const routes = [
   { prefix: '/api/users', service: 'auth-service', rewrite: '/users' },
   { prefix: '/api/restaurants', service: 'restaurant-service', rewrite: '/restaurants' },
   { prefix: '/api/menu-items', service: 'restaurant-service', rewrite: '/menu-items' },
+  { prefix: '/api/orders', service: 'order-service', rewrite: '/orders' },
+  { prefix: '/api/payments', service: 'payment-service', rewrite: '/payments' },
+  { prefix: '/api/wallets', service: 'payment-service', rewrite: '/wallets' },
+  { prefix: '/api/deliveries', service: 'delivery-service', rewrite: '/api/deliveries' },
+  { prefix: '/api/notifications', service: 'notification-service', rewrite: '/api/notifications' },
 ];
 
 /**
@@ -27,6 +32,10 @@ const publicRoutes = [
 const services = [
   { name: 'auth-service', title: 'Auth Service' },
   { name: 'restaurant-service', title: 'Restaurant Service' },
+  { name: 'order-service', title: 'Order Service' },
+  { name: 'payment-service', title: 'Payment Service' },
+  { name: 'delivery-service', title: 'Delivery Service' },
+  { name: 'notification-service', title: 'Notification Service' },
 ];
 
 module.exports = { routes, publicRoutes, services };

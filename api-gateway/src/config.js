@@ -12,5 +12,9 @@ module.exports = {
   fallbackUrls: {
     'auth-service': process.env.AUTH_SERVICE_URL || 'http://localhost:3001',
     'restaurant-service': process.env.RESTAURANT_SERVICE_URL || 'http://localhost:3002',
+    'order-service': process.env.ORDER_SERVICE_URL || 'http://localhost:3003',
+    'payment-service': process.env.PAYMENT_SERVICE_URL || 'http://localhost:3004',
+    'delivery-service': process.env.DELIVERY_SERVICE_URL || 'http://localhost:3005',
+    'notification-service': process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3006',
   },
 };

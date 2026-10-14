@@ -1,0 +1,74 @@
+const { pool } = require('./db');
+const { getChannel, QUEUE_NAME, EXCHANGE_NAME } = require('./rabbitmq');
+
+async function handleEvent(msg) {
+  if (!msg) return;
+  const channel = getChannel();
+  const content = JSON.parse(msg.content.toString());
+  const { id, type, data } = content;
+  const eventId = id || content.eventId;
+  const payload = data || content.payload;
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    // Idempotency check
+    const { rowCount } = await client.query(
+      'INSERT INTO processed_events (event_id) VALUES ($1) ON CONFLICT DO NOTHING',
+      [eventId]
+    );
+
+    if (rowCount === 0) {
+      console.log(`Event ${eventId} already processed, skipping.`);
+      await client.query('COMMIT');
+      channel.ack(msg);
+      return;
+    }
+
+    // Handle events
+    if (type === 'order.confirmed') {
+      const { orderId } = payload;
+      // Create a delivery request for the order
+      await client.query(
+        `INSERT INTO deliveries (order_id, status) VALUES ($1, 'pending') ON CONFLICT DO NOTHING`,
+        [orderId]
+      );
+      console.log(`[Saga] delivery created for order ${orderId}`);
+      
+      // We could publish a delivery.created event to outbox here if needed
+    } else if (type === 'order.cancelled') {
+      // If order is cancelled, we might need to cancel delivery
+      const { orderId } = payload;
+      await client.query(
+        `UPDATE deliveries SET status = 'failed' WHERE order_id = $1`,
+        [orderId]
+      );
+      console.log(`[Saga] delivery cancelled for order ${orderId}`);
+    }
+
+    await client.query('COMMIT');
+    channel.ack(msg);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error(`Error processing event ${eventId}:`, error);
+    // Reject and let it go to DLX
+    channel.nack(msg, false, false);
+  } finally {
+    client.release();
+  }
+}
+
+async function startSagaConsumers() {
+  const channel = getChannel();
+  
+  // Bind queue to events we care about
+  await channel.bindQueue(QUEUE_NAME, EXCHANGE_NAME, 'order.confirmed');
+  await channel.bindQueue(QUEUE_NAME, EXCHANGE_NAME, 'order.cancelled');
+
+  // Start consuming
+  channel.consume(QUEUE_NAME, handleEvent, { noAck: false });
+  console.log('Delivery Service Saga Consumers started');
+}
+
+module.exports = { startSagaConsumers };

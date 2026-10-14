@@ -1,0 +1,81 @@
+require('dotenv').config();
+const express = require('express');
+const morgan = require('morgan');
+const cors = require('cors');
+const swaggerUi = require('swagger-ui-express');
+const swaggerJsdoc = require('swagger-jsdoc');
+const { initDb } = require('./db');
+const { connectRabbitMQ } = require('./rabbitmq');
+const { startOutboxWorker } = require('./outbox');
+const { startSagaConsumers } = require('./saga');
+const routes = require('./routes');
+const { registerService } = require('./consul');
+
+const app = express();
+const PORT = process.env.PORT || 3004;
+
+app.use(cors());
+app.use(express.json());
+app.use(morgan('dev'));
+
+// Swagger setup
+const swaggerOptions = {
+  definition: {
+    openapi: '3.0.0',
+    info: {
+      title: 'Delivery Service API',
+      version: '1.0.0',
+      description: 'Delivery Management for Food Delivery Platform'
+    },
+    servers: [{ url: `http://localhost:${PORT}` }]
+  },
+  apis: ['./src/routes.js'],
+};
+const swaggerSpec = swaggerJsdoc(swaggerOptions);
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+
+// Health check for Consul
+app.get('/health', (req, res) => res.status(200).json({ status: 'UP' }));
+
+// Routes
+app.use('/api/deliveries', routes);
+
+async function startServer() {
+  try {
+    await initDb();
+    await connectRabbitMQ();
+    startOutboxWorker();
+    await startSagaConsumers();
+    
+    app.listen(PORT, async () => {
+      console.log(`Delivery Service running on port ${PORT}`);
+      // In Docker, host.docker.internal works for Consul on the host, but here we can just pass the internal consul url
+      const consulUrl = process.env.CONSUL_URL || 'http://localhost:8500';
+      
+      // Override registration with actual container IP if needed, but for simplicity:
+      const serviceHost = process.env.SERVICE_HOST || '127.0.0.1';
+      
+      try {
+        await require('axios').put(`${consulUrl}/v1/agent/service/register`, {
+          ID: `delivery-service-${PORT}`,
+          Name: 'delivery-service',
+          Address: serviceHost,
+          Port: parseInt(PORT),
+          Check: {
+            HTTP: `http://${serviceHost}:${PORT}/health`,
+            Interval: '10s',
+            Timeout: '5s'
+          }
+        });
+        console.log(`Registered delivery-service with Consul`);
+      } catch (err) {
+        console.warn(`Consul registration failed: ${err.message}`);
+      }
+    });
+  } catch (error) {
+    console.error('Failed to start Delivery Service:', error);
+    process.exit(1);
+  }
+}
+
+startServer();

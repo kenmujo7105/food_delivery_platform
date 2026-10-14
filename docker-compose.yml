@@ -4,6 +4,8 @@ x-service-env: &service-env
   CONSUL_URL: http://consul:8500
   NODE_ENV: ${NODE_ENV:-development}
 
+x-rabbitmq-url: &rabbitmq-url amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASSWORD:-guest}@rabbitmq:5672
+
 services:
   # ───────────────────────── Hạ tầng ─────────────────────────
   consul:
@@ -62,12 +64,17 @@ services:
   # ───────────────────────── Services ─────────────────────────
   api-gateway:
     build: ./api-gateway
+    restart: unless-stopped
     environment:
       <<: *service-env
       PORT: 8080
       JWT_SECRET: ${JWT_SECRET:-dev_secret_change_me}
       AUTH_SERVICE_URL: http://auth-service:3001
       RESTAURANT_SERVICE_URL: http://restaurant-service:3002
+      ORDER_SERVICE_URL: http://order-service:3003
+      PAYMENT_SERVICE_URL: http://payment-service:3004
+      DELIVERY_SERVICE_URL: http://delivery-service:3005
+      NOTIFICATION_SERVICE_URL: http://notification-service:3006
     ports:
       - "8080:8080"
     depends_on:
@@ -76,6 +83,7 @@ services:
 
   auth-service:
     build: ./services/auth-service
+    restart: unless-stopped
     environment:
       <<: *service-env
       SERVICE_HOST: auth-service
@@ -93,6 +101,7 @@ services:
 
   restaurant-service:
     build: ./services/restaurant-service
+    restart: unless-stopped
     environment:
       <<: *service-env
       SERVICE_HOST: restaurant-service
@@ -102,6 +111,84 @@ services:
       - "3002:3002"
     depends_on:
       mongo:
+        condition: service_healthy
+      consul:
+        condition: service_healthy
+
+  order-service:
+    build: ./services/order-service
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      SERVICE_HOST: order-service
+      PORT: 3003
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/order_db
+      RABBITMQ_URL: *rabbitmq-url
+      RESTAURANT_SERVICE_URL: http://restaurant-service:3002
+    ports:
+      - "3003:3003"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      consul:
+        condition: service_healthy
+
+  payment-service:
+    build: ./services/payment-service
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      SERVICE_HOST: payment-service
+      PORT: 3004
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/payment_db
+      RABBITMQ_URL: *rabbitmq-url
+      PAYMENT_PROCESSING_DELAY_MS: 1500
+    ports:
+      - "3004:3004"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      consul:
+        condition: service_healthy
+
+  delivery-service:
+    build: ./services/delivery-service
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      SERVICE_HOST: delivery-service
+      PORT: 3005
+      DB_HOST: postgres
+      DB_USER: ${POSTGRES_USER:-postgres}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      DB_NAME: delivery_db
+      RABBITMQ_URL: *rabbitmq-url
+    ports:
+      - "3005:3005"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      consul:
+        condition: service_healthy
+
+  notification-service:
+    build: ./services/notification-service
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      SERVICE_HOST: notification-service
+      PORT: 3006
+      RABBITMQ_URL: *rabbitmq-url
+    ports:
+      - "3006:3006"
+    depends_on:
+      rabbitmq:
         condition: service_healthy
       consul:
         condition: service_healthy

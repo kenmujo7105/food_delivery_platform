@@ -1,0 +1,210 @@
+openapi: 3.0.3
+info:
+  title: Order Service
+  version: 1.0.0
+  description: |
+    Quản lý đơn hàng, điều phối Saga đặt hàng theo kiểu **Choreography** qua RabbitMQ.
+
+    **Luồng trạng thái:** `pending_payment` → `placed` → `confirmed` → `preparing` → `ready_for_pickup` → `delivering` → `delivered`
+    (có thể chuyển sang `cancelled` ở các bước đầu).
+
+    **Sự kiện phát ra:** `order.created`, `order.placed`, `order.confirmed`, `order.preparing`,
+    `order.ready_for_pickup`, `order.delivering`, `order.delivered`, `order.cancelled`.
+
+    **Sự kiện lắng nghe:** `payment.succeeded`, `payment.failed`, `payment.refunded`, `payment.collected`, `delivery.*`.
+servers:
+  - url: /api
+    description: Qua API Gateway
+tags:
+  - name: Orders
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    OrderId:
+      in: path
+      name: id
+      required: true
+      schema: { type: string, format: uuid }
+    Status:
+      in: query
+      name: status
+      description: Lọc theo trạng thái, nhiều giá trị phân tách bằng dấu phẩy
+      schema: { type: string, example: 'placed,confirmed' }
+    Page:
+      in: query
+      name: page
+      schema: { type: integer, default: 1 }
+    Limit:
+      in: query
+      name: limit
+      schema: { type: integer, default: 20 }
+  schemas:
+    OrderStatus:
+      type: string
+      enum: [pending_payment, placed, confirmed, preparing, ready_for_pickup, delivering, delivered, cancelled]
+    Order:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        restaurant:
+          type: object
+          properties:
+            id: { type: string }
+            name: { type: string }
+            ownerId: { type: string }
+        shipperId: { type: string, nullable: true }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        payment:
+          type: object
+          properties:
+            method: { type: string, enum: [cod, wallet] }
+            status: { type: string, enum: [pending, paid, cod, failed, refund_pending, refunded] }
+            id: { type: string, nullable: true }
+        subtotal: { type: integer }
+        deliveryFee: { type: integer }
+        total: { type: integer }
+        deliveryAddress: { type: string }
+        phone: { type: string }
+        note: { type: string, nullable: true }
+        cancelReason: { type: string, nullable: true }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              menuItemId: { type: string }
+              name: { type: string }
+              price: { type: integer }
+              quantity: { type: integer }
+              subtotal: { type: integer }
+        history:
+          type: array
+          items:
+            type: object
+            properties:
+              status: { type: string }
+              actor: { type: string }
+              note: { type: string }
+              at: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    OrderPage:
+      type: object
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Order' } }
+        total: { type: integer }
+        page: { type: integer }
+        limit: { type: integer }
+paths:
+  /orders:
+    post:
+      tags: [Orders]
+      summary: Đặt đơn (khách hàng)
+      description: |
+        Giá món được lấy từ Restaurant Service (gọi đồng bộ qua Circuit Breaker).
+        Đơn được tạo ở trạng thái `pending_payment`, sau đó Payment Service xử lý bất đồng bộ.
+        Client theo dõi trạng thái qua `GET /orders/{id}`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [restaurantId, items, deliveryAddress, phone, paymentMethod]
+              properties:
+                restaurantId: { type: string }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [menuItemId, quantity]
+                    properties:
+                      menuItemId: { type: string }
+                      quantity: { type: integer, minimum: 1, maximum: 50 }
+                deliveryAddress: { type: string, example: '268 Lý Thường Kiệt, Q.10, TP.HCM' }
+                phone: { type: string, example: '0900000003' }
+                note: { type: string, example: Ít cay }
+                paymentMethod: { type: string, enum: [cod, wallet] }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+        '400': { description: Món không hợp lệ / quán đóng cửa }
+        '503': { description: Restaurant Service không khả dụng (circuit breaker mở) }
+    get:
+      tags: [Orders]
+      summary: Tất cả đơn (admin)
+      parameters:
+        - $ref: '#/components/parameters/Status'
+        - { in: query, name: restaurantId, schema: { type: string } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderPage' } } } }
+  /orders/me:
+    get:
+      tags: [Orders]
+      summary: Đơn của tôi (khách hàng)
+      parameters:
+        - $ref: '#/components/parameters/Status'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderPage' } } } }
+  /orders/restaurant:
+    get:
+      tags: [Orders]
+      summary: Đơn của nhà hàng tôi quản lý (chủ quán)
+      parameters:
+        - $ref: '#/components/parameters/Status'
+        - { in: query, name: restaurantId, schema: { type: string } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderPage' } } } }
+  /orders/{id}:
+    parameters: [{ $ref: '#/components/parameters/OrderId' }]
+    get:
+      tags: [Orders]
+      summary: Chi tiết đơn (kèm món và lịch sử trạng thái)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+        '404': { description: Not found }
+  /orders/{id}/cancel:
+    parameters: [{ $ref: '#/components/parameters/OrderId' }]
+    post:
+      tags: [Orders]
+      summary: Huỷ đơn (khách hàng) – tự hoàn tiền nếu đã thanh toán bằng ví
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, example: Đặt nhầm món }
+      responses:
+        '200': { description: OK }
+        '409': { description: Trạng thái hiện tại không cho phép huỷ }
+  /orders/{id}/status:
+    parameters: [{ $ref: '#/components/parameters/OrderId' }]
+    patch:
+      tags: [Orders]
+      summary: Cập nhật trạng thái (chủ quán / admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [confirmed, preparing, ready_for_pickup, cancelled, delivering, delivered] }
+                note: { type: string }
+      responses:
+        '200': { description: OK }
+        '403': { description: Không phải đơn của nhà hàng mình }
+        '409': { description: Chuyển trạng thái không hợp lệ }

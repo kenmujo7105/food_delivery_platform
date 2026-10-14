@@ -1,0 +1,106 @@
+openapi: 3.0.3
+info:
+  title: Payment Service
+  version: 1.0.0
+  description: |
+    Thanh toán và ví điện tử (giả lập). Tham gia Saga đặt hàng qua RabbitMQ.
+
+    **Sự kiện lắng nghe:** `order.created`, `order.cancelled`, `order.delivered`
+
+    **Sự kiện phát ra:** `payment.succeeded`, `payment.failed`, `payment.refunded`, `payment.collected`
+
+    Phương thức: `wallet` (trừ ví ngay, hoàn tiền khi huỷ) và `cod` (thu tiền khi giao).
+servers:
+  - url: /api
+    description: Qua API Gateway
+tags:
+  - name: Wallets
+  - name: Payments
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Payment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        orderId: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        amount: { type: integer }
+        method: { type: string, enum: [cod, wallet] }
+        status: { type: string, enum: [pending, succeeded, failed, refunded, cancelled] }
+        failureReason: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    Wallet:
+      type: object
+      properties:
+        userId: { type: string, format: uuid }
+        balance: { type: integer }
+        transactions:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              amount: { type: integer }
+              balanceAfter: { type: integer }
+              type: { type: string, enum: [top_up, payment, refund] }
+              reference: { type: string, nullable: true }
+              description: { type: string }
+              createdAt: { type: string, format: date-time }
+paths:
+  /wallets/me:
+    get:
+      tags: [Wallets]
+      summary: Số dư và 20 giao dịch gần nhất (khách hàng)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Wallet' } } } }
+  /wallets/me/top-up:
+    post:
+      tags: [Wallets]
+      summary: Nạp tiền (giả lập)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount]
+              properties:
+                amount: { type: integer, minimum: 10000, maximum: 10000000, example: 200000 }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Wallet' } } } }
+  /payments/me:
+    get:
+      tags: [Payments]
+      summary: Lịch sử thanh toán của tôi
+      parameters:
+        - { in: query, name: status, schema: { type: string } }
+        - { in: query, name: page, schema: { type: integer, default: 1 } }
+        - { in: query, name: limit, schema: { type: integer, default: 20 } }
+      responses:
+        '200': { description: OK }
+  /payments:
+    get:
+      tags: [Payments]
+      summary: Tất cả giao dịch (admin)
+      parameters:
+        - { in: query, name: status, schema: { type: string } }
+        - { in: query, name: page, schema: { type: integer, default: 1 } }
+        - { in: query, name: limit, schema: { type: integer, default: 20 } }
+      responses:
+        '200': { description: OK }
+  /payments/order/{orderId}:
+    get:
+      tags: [Payments]
+      summary: Giao dịch của một đơn hàng
+      parameters:
+        - { in: path, name: orderId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Payment' } } } }
+        '404': { description: Not found }

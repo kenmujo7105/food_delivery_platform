@@ -23,10 +23,10 @@
 | API Gateway | 8080 | Express, http-proxy-middleware | ✅ |
 | Auth Service | 3001 | Express, PostgreSQL, JWT | ✅ |
 | Restaurant Service | 3002 | Express, MongoDB | ✅ |
-| Order Service | 3003 | Express, PostgreSQL, RabbitMQ | ⏳ |
-| Payment Service | 3004 | Express, PostgreSQL | ⏳ |
-| Delivery Service | 3005 | Express, PostgreSQL | ⏳ |
-| Notification Service | 3006 | Express, WebSocket | ⏳ |
+| Order Service | 3003 | Express, PostgreSQL, RabbitMQ | ✅ |
+| Payment Service | 3004 | Express, PostgreSQL, RabbitMQ | ✅ |
+| Delivery Service | 3005 | Express, PostgreSQL, RabbitMQ | ✅ |
+| Notification Service | 3006 | Express, RabbitMQ | ✅ |
 | Consul UI | 8500 | Service Registry | ✅ |
 | RabbitMQ UI | 15672 | Message Broker (guest/guest) | ✅ |
 
@@ -93,7 +93,11 @@ Khi không có `CONSUL_URL`, service bỏ qua bước đăng ký và Gateway dù
 ├── api-gateway/              # Cổng vào duy nhất của hệ thống
 ├── services/
 │   ├── auth-service/         # Người dùng, xác thực, phân quyền
-│   └── restaurant-service/   # Nhà hàng, thực đơn, tìm kiếm
+│   ├── restaurant-service/   # Nhà hàng, thực đơn, tìm kiếm
+│   ├── order-service/        # Quản lý đơn hàng, điều phối Saga, máy trạng thái
+│   ├── payment-service/      # Ví điện tử, thanh toán đơn hàng, bù trừ hoàn tiền
+│   ├── delivery-service/     # Quản lý giao nhận, cập nhật trạng thái vận chuyển
+│   └── notification-service/ # Nhận sự kiện RabbitMQ và lưu vết thông báo
 ├── infra/postgres/init.sql   # Tạo database riêng cho từng service
 └── docker-compose.yml
 ```
