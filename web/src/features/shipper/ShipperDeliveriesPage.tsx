@@ -1,0 +1,305 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Banknote,
+  CheckCircle2,
+  Eye,
+  MapPin,
+  Package,
+  Phone,
+  Radio,
+  RefreshCw,
+  Store,
+  Truck,
+  XCircle,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { DeliveryStatusBadge, OrderStatusBadge } from '@/components/common/StatusBadge';
+import { Button, Card, EmptyState, ErrorState, Modal, Skeleton } from '@/components/ui/primitives';
+import { api } from '@/lib/api-client';
+import { cn, formatDateTime, formatVnd, shortId } from '@/lib/format';
+import { useAuthStore } from '@/stores/auth.store';
+import type { Delivery, DeliveryStatus } from '@/types/api';
+
+export function ShipperDeliveriesPage() {
+  const user = useAuthStore((s) => s.user);
+  const qc = useQueryClient();
+  const [tab, setTab] = useState<'pool' | 'mine'>('pool');
+  const [inspectOrderId, setInspectOrderId] = useState<string | null>(null);
+
+  const { data: deliveries = [], isLoading, isError, error, isFetching, refetch } = useQuery({
+    queryKey: ['deliveries'],
+    queryFn: api.listDeliveries,
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: false,
+  });
+
+  const { data: inspectedOrder, isLoading: loadingOrder } = useQuery({
+    queryKey: ['order', inspectOrderId],
+    queryFn: () => api.getOrder(inspectOrderId!),
+    enabled: !!inspectOrderId,
+  });
+
+  const updateStatus = useMutation({
+    mutationFn: ({ id, status }: { id: number; status: DeliveryStatus }) =>
+      api.updateDeliveryStatus(id, status),
+    onSuccess: (updated) => {
+      qc.invalidateQueries({ queryKey: ['deliveries'] });
+      const labels: Record<DeliveryStatus, string> = {
+        pending: 'Chờ nhận',
+        picking_up: 'Đã nhận đơn! Hãy tới quán lấy món.',
+        delivering: 'Đã lấy món! Bắt đầu giao tới khách (Saga cập nhật order -> delivering).',
+        delivered: 'Giao thành công! Saga đã hoàn tất đơn và thu COD (nếu có).',
+        failed: 'Đã báo giao hàng thất bại.',
+      };
+      toast.success(labels[updated.status]);
+      if (updated.status === 'picking_up') setTab('mine');
+    },
+    onError: (err: any) => toast.error(err?.message || 'Không thể cập nhật trạng thái giao hàng'),
+  });
+
+  const poolDeliveries = deliveries.filter((d) => d.status === 'pending' && !d.shipper_id);
+  const myDeliveries = deliveries.filter((d) => d.shipper_id === user?.id || (d.shipper_id && user?.role === 'admin'));
+
+  const visibleList = tab === 'pool' ? poolDeliveries : myDeliveries;
+
+  function renderActionButtons(d: Delivery) {
+    if (d.status === 'pending') {
+      return (
+        <Button
+          size="sm"
+          className="w-full sm:w-auto"
+          loading={updateStatus.isPending}
+          onClick={() => updateStatus.mutate({ id: d.id, status: 'picking_up' })}
+        >
+          <Truck className="h-4 w-4" />
+          Nhận giao đơn này
+        </Button>
+      );
+    }
+    if (d.status === 'picking_up') {
+      return (
+        <Button
+          size="sm"
+          className="w-full sm:w-auto"
+          loading={updateStatus.isPending}
+          onClick={() => updateStatus.mutate({ id: d.id, status: 'delivering' })}
+        >
+          <Package className="h-4 w-4" />
+          Đã lấy món · Bắt đầu giao
+        </Button>
+      );
+    }
+    if (d.status === 'delivering') {
+      return (
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant="success"
+            loading={updateStatus.isPending}
+            onClick={() => updateStatus.mutate({ id: d.id, status: 'delivered' })}
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            Giao thành công
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="text-red-600 hover:bg-red-50 hover:border-red-200"
+            loading={updateStatus.isPending}
+            onClick={() => updateStatus.mutate({ id: d.id, status: 'failed' })}
+          >
+            <XCircle className="h-4 w-4" />
+            Giao thất bại
+          </Button>
+        </div>
+      );
+    }
+    return null;
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold text-gray-900 flex items-center gap-2">
+            <Truck className="h-6 w-6 text-[#EE4D2D]" />
+            Sàn nhận đơn & Vận chuyển
+          </h1>
+          <p className="text-xs text-gray-500 mt-0.5">
+            Đơn xuất hiện tự động khi Chủ quán báo <span className="font-mono">ready_for_pickup</span>. Mọi bước cập
+            nhật sẽ phát sự kiện Outbox tới Order & Payment Service.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold">
+            <Radio className="h-3 w-3 animate-pulse" />
+            Live 5s
+          </span>
+          <Button variant="outline" size="sm" onClick={() => refetch()}>
+            <RefreshCw className={cn('h-3.5 w-3.5', isFetching && 'animate-spin')} />
+            Làm mới
+          </Button>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setTab('pool')}
+          className={cn(
+            'px-4 py-2 rounded-xl text-xs font-bold border transition',
+            tab === 'pool'
+              ? 'bg-[#EE4D2D] text-white border-[#EE4D2D]'
+              : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50',
+          )}
+        >
+          Đơn mới chờ nhận ({poolDeliveries.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('mine')}
+          className={cn(
+            'px-4 py-2 rounded-xl text-xs font-bold border transition',
+            tab === 'mine'
+              ? 'bg-gray-900 text-white border-gray-900'
+              : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50',
+          )}
+        >
+          Đơn của tôi ({myDeliveries.length})
+        </button>
+      </div>
+
+      {isLoading ? (
+        <div className="space-y-3">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <Skeleton key={i} className="h-36 w-full" />
+          ))}
+        </div>
+      ) : isError ? (
+        <ErrorState message={(error as Error)?.message || 'Không thể tải danh sách giao hàng'} onRetry={refetch} />
+      ) : visibleList.length === 0 ? (
+        <EmptyState
+          icon={<Truck className="h-6 w-6" />}
+          title={tab === 'pool' ? 'Hiện chưa có đơn mới chờ nhận' : 'Bạn chưa nhận đơn giao nào'}
+          description={
+            tab === 'pool'
+              ? 'Khi chủ quán hoàn tất chế biến, đơn mới sẽ tự động hiển thị tại đây.'
+              : 'Chuyển sang tab Đơn mới chờ nhận để nhận chuyến giao đầu tiên.'
+          }
+        />
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {visibleList.map((d) => {
+            const isCod = d.payment_method === 'cod';
+            return (
+              <Card key={d.id} className="p-5 flex flex-col justify-between gap-4">
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-xs font-bold text-gray-900">
+                          Phiếu #{d.id} · Đơn {shortId(d.order_id)}
+                        </span>
+                        <DeliveryStatusBadge status={d.status} />
+                      </div>
+                      <p className="text-[11px] text-gray-400 mt-0.5">{formatDateTime(d.created_at)}</p>
+                    </div>
+
+                    {d.total != null && (
+                      <div className="text-right">
+                        <p className="text-sm font-extrabold text-[#EE4D2D] tabular-nums">{formatVnd(d.total)}</p>
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full mt-0.5',
+                            isCod ? 'bg-blue-50 text-blue-700' : 'bg-emerald-50 text-emerald-700',
+                          )}
+                        >
+                          <Banknote className="h-3 w-3" />
+                          {isCod ? 'Thu hộ COD' : 'Đã thanh toán Ví'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-2 text-xs bg-gray-50 rounded-xl p-3">
+                    <div className="flex items-start gap-2">
+                      <Store className="h-4 w-4 text-[#EE4D2D] shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-bold text-gray-900">{d.restaurant_name || 'Nhà hàng'}</p>
+                        {d.restaurant_address && <p className="text-gray-500">{d.restaurant_address}</p>}
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-2 pt-2 border-t border-gray-200/70">
+                      <MapPin className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-bold text-gray-900">Giao tới khách hàng</p>
+                        <p className="text-gray-600">{d.customer_address || '—'}</p>
+                        {d.customer_phone && (
+                          <p className="text-gray-500 flex items-center gap-1 mt-0.5">
+                            <Phone className="h-3 w-3" /> {d.customer_phone}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-100">
+                  {d.shipper_id ? (
+                    <Button size="xs" variant="outline" onClick={() => setInspectOrderId(d.order_id)}>
+                      <Eye className="h-3.5 w-3.5" />
+                      Xem món trong đơn
+                    </Button>
+                  ) : (
+                    <span className="text-[11px] text-gray-400">Nhận đơn để xem chi tiết món</span>
+                  )}
+                  {renderActionButtons(d)}
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Inspect Order Modal */}
+      <Modal
+        open={!!inspectOrderId}
+        onClose={() => setInspectOrderId(null)}
+        title={`Chi tiết đơn ${shortId(inspectOrderId)}`}
+      >
+        {loadingOrder ? (
+          <Skeleton className="h-40 w-full" />
+        ) : inspectedOrder ? (
+          <div className="space-y-4 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-gray-900">{inspectedOrder.restaurant.name}</span>
+              <OrderStatusBadge status={inspectedOrder.status} />
+            </div>
+            <div className="divide-y divide-gray-100 border-y border-gray-100">
+              {(inspectedOrder.items || []).map((item, idx) => (
+                <div key={idx} className="py-2 flex justify-between">
+                  <span>
+                    <strong className="text-[#EE4D2D]">{item.quantity}x</strong> {item.name}
+                  </span>
+                  <span className="font-semibold tabular-nums">{formatVnd(item.subtotal)}</span>
+                </div>
+              ))}
+            </div>
+            {inspectedOrder.note && (
+              <p className="bg-amber-50 text-amber-800 rounded-xl px-3 py-2">Ghi chú: {inspectedOrder.note}</p>
+            )}
+            <div className="flex justify-between text-sm font-extrabold">
+              <span>Tổng đơn ({inspectedOrder.payment.method.toUpperCase()})</span>
+              <span className="text-[#EE4D2D] tabular-nums">{formatVnd(inspectedOrder.total)}</span>
+            </div>
+          </div>
+        ) : (
+          <p className="text-xs text-gray-500">Không thể tải thông tin đơn hàng.</p>
+        )}
+      </Modal>
+    </div>
+  );
+}

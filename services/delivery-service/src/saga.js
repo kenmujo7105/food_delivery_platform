@@ -28,20 +28,34 @@ async function handleEvent(msg) {
 
     // Handle events
     if (type === 'order.confirmed') {
-      const { orderId } = payload;
+      const { orderId, deliveryAddress, restaurantName, phone, total, paymentMethod } = payload;
       // Create a delivery request for the order
       await client.query(
-        `INSERT INTO deliveries (order_id, status) VALUES ($1, 'pending') ON CONFLICT DO NOTHING`,
-        [orderId]
+        `INSERT INTO deliveries (order_id, status, customer_address, restaurant_name, customer_phone, total, payment_method, order_status)
+         VALUES ($1, 'pending', $2, $3, $4, $5, $6, 'confirmed')
+         ON CONFLICT (order_id) DO UPDATE SET
+           customer_address = COALESCE(EXCLUDED.customer_address, deliveries.customer_address),
+           restaurant_name = COALESCE(EXCLUDED.restaurant_name, deliveries.restaurant_name),
+           customer_phone = COALESCE(EXCLUDED.customer_phone, deliveries.customer_phone),
+           total = COALESCE(EXCLUDED.total, deliveries.total),
+           payment_method = COALESCE(EXCLUDED.payment_method, deliveries.payment_method),
+           order_status = 'confirmed',
+           updated_at = CURRENT_TIMESTAMP`,
+        [orderId, deliveryAddress || null, restaurantName || null, phone || null, total || null, paymentMethod || null]
       );
       console.log(`[Saga] delivery created for order ${orderId}`);
-      
-      // We could publish a delivery.created event to outbox here if needed
+    } else if (type === 'order.preparing' || type === 'order.ready_for_pickup') {
+      const { orderId, status } = payload;
+      const nextOrderStatus = status || type.replace('order.', '');
+      await client.query(
+        `UPDATE deliveries SET order_status = $1, updated_at = CURRENT_TIMESTAMP WHERE order_id = $2`,
+        [nextOrderStatus, orderId]
+      );
     } else if (type === 'order.cancelled') {
       // If order is cancelled, we might need to cancel delivery
       const { orderId } = payload;
       await client.query(
-        `UPDATE deliveries SET status = 'failed' WHERE order_id = $1`,
+        `UPDATE deliveries SET status = 'failed', order_status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE order_id = $1`,
         [orderId]
       );
       console.log(`[Saga] delivery cancelled for order ${orderId}`);
@@ -64,6 +78,8 @@ async function startSagaConsumers() {
   
   // Bind queue to events we care about
   await channel.bindQueue(QUEUE_NAME, EXCHANGE_NAME, 'order.confirmed');
+  await channel.bindQueue(QUEUE_NAME, EXCHANGE_NAME, 'order.preparing');
+  await channel.bindQueue(QUEUE_NAME, EXCHANGE_NAME, 'order.ready_for_pickup');
   await channel.bindQueue(QUEUE_NAME, EXCHANGE_NAME, 'order.cancelled');
 
   // Start consuming

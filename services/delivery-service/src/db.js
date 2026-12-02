@@ -5,7 +5,7 @@ const pool = new Pool({
   port: process.env.DB_PORT || 5432,
   user: process.env.DB_USER || 'postgres',
   password: process.env.DB_PASSWORD || 'postgres',
-  database: process.env.DB_NAME || 'food_delivery_delivery'
+  database: process.env.DB_NAME || 'delivery_db'
 });
 
 // Configure pg to parse BIGINT as Number (or string if preferred, Number is fine for our scale)
@@ -18,17 +18,37 @@ async function initDb() {
   const client = await pool.connect();
   try {
     await client.query(`
-      DROP TABLE IF EXISTS deliveries;
       CREATE TABLE IF NOT EXISTS deliveries (
         id SERIAL PRIMARY KEY,
         order_id UUID UNIQUE NOT NULL,
         status VARCHAR(50) DEFAULT 'pending',
-        shipper_id INT,
+        shipper_id UUID,
         customer_address TEXT,
         restaurant_address TEXT,
+        restaurant_name TEXT,
+        customer_phone VARCHAR(30),
+        total INT,
+        payment_method VARCHAR(20),
+        order_status VARCHAR(50) DEFAULT 'confirmed',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
+
+      DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'deliveries' AND column_name = 'shipper_id' AND data_type = 'integer'
+        ) THEN
+          ALTER TABLE deliveries ALTER COLUMN shipper_id TYPE UUID USING NULL;
+        END IF;
+      END $$;
+
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS restaurant_name TEXT;
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS customer_phone VARCHAR(30);
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS total INT;
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20);
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS order_status VARCHAR(50) DEFAULT 'confirmed';
 
       CREATE TABLE IF NOT EXISTS outbox (
         id UUID PRIMARY KEY,

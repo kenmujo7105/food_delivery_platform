@@ -24,8 +24,10 @@ async function processOutbox() {
       const routingKey = event_type;
       
       const message = {
+        id,
         eventId: id,
         type: event_type,
+        data: payload,
         payload,
         timestamp: new Date().toISOString()
       };

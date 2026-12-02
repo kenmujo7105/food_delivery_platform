@@ -11,6 +11,23 @@ app.use(morgan('dev'));
 
 const notifications = [];
 
+const EVENT_MESSAGES = {
+  'order.created': (d) => `Đơn mới tại ${d?.restaurantName || 'nhà hàng'} đang chờ thanh toán`,
+  'order.placed': (d) => `Đơn tại ${d?.restaurantName || 'nhà hàng'} đã đặt thành công`,
+  'order.confirmed': (d) => `${d?.restaurantName || 'Nhà hàng'} đã xác nhận đơn hàng`,
+  'order.preparing': (d) => `${d?.restaurantName || 'Nhà hàng'} đang chuẩn bị món`,
+  'order.ready_for_pickup': (d) => `Đơn tại ${d?.restaurantName || 'nhà hàng'} đã sẵn sàng chờ shipper lấy`,
+  'order.delivering': (d) => `Shipper đang giao đơn từ ${d?.restaurantName || 'nhà hàng'}`,
+  'order.delivered': (d) => `Đơn tại ${d?.restaurantName || 'nhà hàng'} đã giao thành công`,
+  'order.cancelled': (d) => `Đơn hàng đã bị huỷ${d?.cancelReason ? `: ${d.cancelReason}` : ''}`,
+  'payment.succeeded': (d) => `Thanh toán ${d?.amount ? `${Number(d.amount).toLocaleString('vi-VN')}đ` : ''} thành công`,
+  'payment.failed': (d) => `Thanh toán thất bại${d?.reason ? `: ${d.reason}` : ''}`,
+  'payment.refunded': (d) => `Đã hoàn ${d?.amount ? `${Number(d.amount).toLocaleString('vi-VN')}đ` : 'tiền'} vào ví`,
+  'delivery.assigned': () => 'Đã có shipper nhận giao đơn hàng',
+  'delivery.picked_up': () => 'Shipper đã lấy món và bắt đầu giao',
+  'delivery.completed': () => 'Shipper đã giao đơn thành công',
+};
+
 async function startConsumers() {
   const channel = getChannel();
   channel.consume(QUEUE_NAME, (msg) => {
@@ -18,13 +35,16 @@ async function startConsumers() {
     try {
       const content = JSON.parse(msg.content.toString());
       const { type, data, payload } = content;
-      const eventData = data || payload;
-      
+      const eventData = data || payload || {};
+      const recipients = [eventData.customerId, eventData.restaurantOwnerId, eventData.shipperId].filter(Boolean);
+      const formatter = EVENT_MESSAGES[type];
+
       const notification = {
-        id: Date.now(),
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         type,
-        message: `Notification for event ${type}`,
-        payload,
+        message: formatter ? formatter(eventData) : `Cập nhật sự kiện ${type}`,
+        payload: eventData,
+        recipients,
         createdAt: new Date().toISOString()
       };
       
@@ -46,7 +66,15 @@ async function startConsumers() {
 app.get('/health', (req, res) => res.json({ status: 'UP' }));
 
 app.get('/api/notifications', (req, res) => {
-  res.json(notifications);
+  const role = req.headers['x-user-role'];
+  const userId = req.headers['x-user-id'];
+  if (role === 'admin' || !userId) {
+    return res.json(notifications);
+  }
+  const filtered = notifications.filter(
+    (n) => !n.recipients || n.recipients.length === 0 || n.recipients.includes(userId),
+  );
+  res.json(filtered);
 });
 
 async function startServer() {

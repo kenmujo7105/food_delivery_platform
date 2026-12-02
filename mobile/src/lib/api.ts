@@ -1,0 +1,272 @@
+import { Platform } from 'react-native';
+import { getItem, setItem } from './storage';
+import type {
+  AuthResponse,
+  Delivery,
+  DeliveryStatus,
+  HealthResponse,
+  MenuItem,
+  NotificationItem,
+  Order,
+  OrderStatus,
+  PaginatedResponse,
+  PaymentMethod,
+  Restaurant,
+  User,
+  Wallet,
+} from '@/types/api';
+
+const STORAGE_API_URL_KEY = 'food_delivery_api_url';
+const DEFAULT_API_URL =
+  process.env.EXPO_PUBLIC_API_URL ||
+  (Platform.OS === 'web' ? 'http://localhost:8080' : 'http://192.168.1.95:8080');
+
+let currentBaseUrl = DEFAULT_API_URL.replace(/\/+$/, '');
+let currentToken: string | null = null;
+let onUnauthorized: (() => void) | null = null;
+
+export function getApiBaseUrl(): string {
+  return currentBaseUrl;
+}
+
+export async function initApiBaseUrl(): Promise<string> {
+  const saved = await getItem(STORAGE_API_URL_KEY);
+  if (saved && /^https?:\/\//i.test(saved.trim())) {
+    currentBaseUrl = saved.trim().replace(/\/+$/, '');
+  }
+  return currentBaseUrl;
+}
+
+export async function setApiBaseUrl(url: string): Promise<string> {
+  const normalized = url.trim().replace(/\/+$/, '');
+  currentBaseUrl = normalized;
+  await setItem(STORAGE_API_URL_KEY, normalized);
+  return currentBaseUrl;
+}
+
+export function setAuthToken(token: string | null) {
+  currentToken = token;
+}
+
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  onUnauthorized = handler;
+}
+
+export class ApiError extends Error {
+  status: number;
+  details?: unknown;
+
+  constructor(message: string, status: number, details?: unknown) {
+    super(message);
+    this.status = status;
+    this.details = details;
+  }
+}
+
+async function request<T>(
+  path: string,
+  options: {
+    method?: string;
+    body?: unknown;
+    auth?: boolean;
+    timeoutMs?: number;
+  } = {},
+): Promise<T> {
+  const { method = 'GET', body, auth = true, timeoutMs = 12000 } = options;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (auth && currentToken) {
+    headers.Authorization = `Bearer ${currentToken}`;
+  }
+
+  try {
+    const res = await fetch(`${currentBaseUrl}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+
+    const text = await res.text();
+    let data: any = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = text;
+    }
+
+    if (!res.ok) {
+      if (res.status === 401 && auth && currentToken && onUnauthorized) {
+        onUnauthorized();
+      }
+      const message =
+        data?.error?.message ||
+        (typeof data?.error === 'string' ? data.error : null) ||
+        data?.message ||
+        `Lỗi máy chủ (${res.status})`;
+      throw new ApiError(message, res.status, data?.error?.details);
+    }
+
+    return data as T;
+  } catch (err: any) {
+    if (err instanceof ApiError) throw err;
+    if (err?.name === 'AbortError') {
+      throw new ApiError(
+        `Hết thời gian kết nối tới ${currentBaseUrl}. Kiểm tra Wi-Fi LAN hoặc Firewall cổng 8080.`,
+        0,
+      );
+    }
+    throw new ApiError(
+      `Không thể kết nối tới ${currentBaseUrl}. Hãy kiểm tra Docker trên PC và địa chỉ Server URL.`,
+      0,
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export const api = {
+  // System health
+  health: () => request<HealthResponse>('/health', { auth: false, timeoutMs: 5000 }),
+
+  // Auth & User
+  login: (email: string, password: string) =>
+    request<AuthResponse>('/api/auth/login', {
+      method: 'POST',
+      body: { email, password },
+      auth: false,
+    }),
+
+  register: (payload: {
+    email: string;
+    password: string;
+    fullName: string;
+    phone?: string;
+    address?: string;
+    role?: 'customer' | 'restaurant_owner' | 'shipper';
+  }) =>
+    request<AuthResponse>('/api/auth/register', {
+      method: 'POST',
+      body: payload,
+      auth: false,
+    }),
+
+  me: () => request<User>('/api/users/me'),
+
+  // Restaurants & Menu
+  listRestaurants: (params?: { search?: string; cuisine?: string; sort?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.search) qs.set('search', params.search);
+    if (params?.cuisine) qs.set('cuisine', params.cuisine);
+    if (params?.sort) qs.set('sort', params.sort);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const q = qs.toString();
+    return request<PaginatedResponse<Restaurant>>(`/api/restaurants${q ? `?${q}` : ''}`);
+  },
+
+  listCuisines: () => request<string[]>('/api/restaurants/cuisines'),
+
+  getRestaurant: (id: string) => request<Restaurant>(`/api/restaurants/${id}`),
+
+  getRestaurantMenu: (id: string) => request<MenuItem[]>(`/api/restaurants/${id}/menu`),
+
+  myRestaurants: () => request<Restaurant[]>('/api/restaurants/mine'),
+
+  toggleRestaurantOpen: (id: string, isOpen: boolean) =>
+    request<Restaurant>(`/api/restaurants/${id}/open`, {
+      method: 'PATCH',
+      body: { isOpen },
+    }),
+
+  addMenuItem: (
+    restaurantId: string,
+    payload: { name: string; price: number; category?: string; description?: string },
+  ) =>
+    request<MenuItem>(`/api/restaurants/${restaurantId}/menu`, {
+      method: 'POST',
+      body: payload,
+    }),
+
+  toggleMenuItemAvailability: (id: string, isAvailable: boolean) =>
+    request<MenuItem>(`/api/menu-items/${id}/availability`, {
+      method: 'PATCH',
+      body: { isAvailable },
+    }),
+
+  deleteMenuItem: (id: string) =>
+    request<void>(`/api/menu-items/${id}`, {
+      method: 'DELETE',
+    }),
+
+  // Orders
+  createOrder: (payload: {
+    restaurantId: string;
+    items: { menuItemId: string; quantity: number }[];
+    deliveryAddress: string;
+    phone: string;
+    note?: string;
+    paymentMethod: PaymentMethod;
+  }) =>
+    request<Order>('/api/orders', {
+      method: 'POST',
+      body: payload,
+    }),
+
+  myOrders: (params?: { status?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const q = qs.toString();
+    return request<PaginatedResponse<Order>>(`/api/orders/me${q ? `?${q}` : ''}`);
+  },
+
+  restaurantOrders: (params?: { status?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const q = qs.toString();
+    return request<PaginatedResponse<Order>>(`/api/orders/restaurant${q ? `?${q}` : ''}`);
+  },
+
+  getOrder: (id: string) => request<Order>(`/api/orders/${id}`),
+
+  cancelOrder: (id: string, reason?: string) =>
+    request<Order>(`/api/orders/${id}/cancel`, {
+      method: 'POST',
+      body: reason ? { reason } : {},
+    }),
+
+  updateOrderStatus: (id: string, status: OrderStatus, note?: string) =>
+    request<Order>(`/api/orders/${id}/status`, {
+      method: 'PATCH',
+      body: { status, ...(note ? { note } : {}) },
+    }),
+
+  // Wallet & Payments
+  getWallet: () => request<Wallet>('/api/wallets/me'),
+
+  topUpWallet: (amount: number) =>
+    request<Wallet>('/api/wallets/me/top-up', {
+      method: 'POST',
+      body: { amount },
+    }),
+
+  // Deliveries
+  listDeliveries: () => request<Delivery[]>('/api/deliveries'),
+
+  updateDeliveryStatus: (id: number, status: DeliveryStatus) =>
+    request<Delivery>(`/api/deliveries/${id}/status`, {
+      method: 'PATCH',
+      body: { status },
+    }),
+
+  // Notifications
+  listNotifications: () => request<NotificationItem[]>('/api/notifications'),
+};

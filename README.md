@@ -20,6 +20,7 @@
 
 | Thành phần | Cổng | Công nghệ | Trạng thái |
 |---|---|---|---|
+| Web Client (`web/`) | 3000 (Docker) / 5173 (Dev) | React 19, TypeScript, Vite, Tailwind v4, Nginx | ✅ |
 | API Gateway | 8080 | Express, http-proxy-middleware | ✅ |
 | Auth Service | 3001 | Express, PostgreSQL, JWT | ✅ |
 | Restaurant Service | 3002 | Express, MongoDB | ✅ |
@@ -40,6 +41,7 @@ docker compose up -d --build
 
 | Địa chỉ | Mô tả |
 |---|---|
+| http://localhost:3000 | Giao diện Web Client (Khách hàng, Chủ quán, Shipper, Admin) |
 | http://localhost:8080/docs | Swagger tổng hợp tất cả service (qua Gateway) |
 | http://localhost:8080/health | Trạng thái các service |
 | http://localhost:8500 | Consul — xem service đã đăng ký |
