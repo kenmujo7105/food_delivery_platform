@@ -1,18 +1,23 @@
 import { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Lock, Mail, Sparkles, UtensilsCrossed } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button, Card, Input } from '@/components/ui/primitives';
+import { GoogleAuthButton } from '@/components/auth/GoogleAuthButton';
+import { Button, Card, Input, PasswordInput } from '@/components/ui/primitives';
 import { DEMO_ACCOUNTS } from '@/constants/demo-accounts';
 import { ROLE_META } from '@/constants/status-meta';
 import { api } from '@/lib/api-client';
 import { useAuthStore } from '@/stores/auth.store';
 
 export function LoginPage() {
-  const [email, setEmail] = useState('customer@food.local');
-  const [password, setPassword] = useState('123456');
+  const location = useLocation();
+  const initialEmail = (location.state as { email?: string } | null)?.email || 'customer@food.local';
+
+  const [email, setEmail] = useState(initialEmail);
+  const [password, setPassword] = useState(initialEmail === 'customer@food.local' ? '123456' : '');
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [demoLoading, setDemoLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -21,21 +26,25 @@ export function LoginPage() {
   const [params] = useSearchParams();
   const qc = useQueryClient();
 
+  function finishLogin(accessToken: string, user: NonNullable<ReturnType<typeof useAuthStore.getState>['user']>) {
+    setSession(accessToken, user);
+    qc.clear();
+    toast.success(`Chào mừng ${user.fullName}!`);
+    const redirect = params.get('redirect');
+    if (redirect && user.role === 'customer') {
+      navigate(redirect, { replace: true });
+    } else {
+      navigate(ROLE_META[user.role].homePath, { replace: true });
+    }
+  }
+
   async function doLogin(targetEmail: string, targetPassword: string, isDemo = false) {
     setError(null);
     if (isDemo) setDemoLoading(targetEmail);
     else setLoading(true);
     try {
       const res = await api.login(targetEmail.trim(), targetPassword);
-      setSession(res.accessToken, res.user);
-      qc.clear();
-      toast.success(`Chào mừng ${res.user.fullName}!`);
-      const redirect = params.get('redirect');
-      if (redirect && res.user.role === 'customer') {
-        navigate(redirect, { replace: true });
-      } else {
-        navigate(ROLE_META[res.user.role].homePath, { replace: true });
-      }
+      finishLogin(res.accessToken, res.user);
     } catch (err: any) {
       const msg = err?.message || 'Đăng nhập thất bại';
       setError(msg);
@@ -43,6 +52,35 @@ export function LoginPage() {
     } finally {
       setLoading(false);
       setDemoLoading(null);
+    }
+  }
+
+  async function handleGoogleCredential(credential: string) {
+    setError(null);
+    setGoogleLoading(true);
+    try {
+      const res = await api.googleAuth(credential);
+      if (res.needsRegistration && res.registrationToken && res.googleProfile) {
+        toast.info('Vui lòng chọn vai trò và nhập số điện thoại thực để hoàn tất đăng ký Google');
+        navigate('/register', {
+          state: {
+            googlePending: {
+              registrationToken: res.registrationToken,
+              googleProfile: res.googleProfile,
+            },
+          },
+        });
+        return;
+      }
+      if (res.accessToken && res.user) {
+        finishLogin(res.accessToken, res.user);
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Đăng nhập Google thất bại';
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setGoogleLoading(false);
     }
   }
 
@@ -54,6 +92,8 @@ export function LoginPage() {
     }
     doLogin(email, password);
   }
+
+  const busy = loading || googleLoading || !!demoLoading;
 
   return (
     <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-4">
@@ -85,22 +125,31 @@ export function LoginPage() {
                 </div>
               )}
 
-              <div className="relative">
-                <Input
-                  label="Email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="customer@food.local"
-                  autoComplete="email"
-                  required
-                />
-              </div>
+              <Input
+                label="Email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="customer@food.local"
+                autoComplete="email"
+                required
+              />
 
-              <div className="relative">
-                <Input
-                  label="Mật khẩu"
-                  type="password"
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label htmlFor="login-password" className="block text-xs font-semibold text-gray-700">
+                    Mật khẩu
+                  </label>
+                  <Link
+                    to="/forgot-password"
+                    state={{ email: email.trim() }}
+                    className="text-xs font-semibold text-[#EE4D2D] hover:underline"
+                  >
+                    Quên mật khẩu?
+                  </Link>
+                </div>
+                <PasswordInput
+                  id="login-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
@@ -109,11 +158,22 @@ export function LoginPage() {
                 />
               </div>
 
-              <Button type="submit" size="lg" className="w-full" loading={loading}>
+              <Button type="submit" size="lg" className="w-full" loading={loading} disabled={busy}>
                 <Lock className="h-4 w-4" />
                 Đăng nhập
               </Button>
             </form>
+
+            <div className="relative my-5">
+              <div className="absolute inset-0 flex items-center">
+                <span className="w-full border-t border-gray-200" />
+              </div>
+              <div className="relative flex justify-center text-[11px] uppercase">
+                <span className="bg-white px-3 text-gray-400 font-semibold">Hoặc</span>
+              </div>
+            </div>
+
+            <GoogleAuthButton mode="login" disabled={busy} onCredential={handleGoogleCredential} />
           </div>
 
           <div className="mt-6 pt-5 border-t border-gray-100 flex items-center justify-between text-xs text-gray-500">
@@ -142,7 +202,7 @@ export function LoginPage() {
                 <button
                   key={acc.email}
                   type="button"
-                  disabled={loading || !!demoLoading}
+                  disabled={busy}
                   onClick={() => doLogin(acc.email, acc.password, true)}
                   className="w-full text-left p-3.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 hover:border-[#EE4D2D]/60 transition flex items-center justify-between gap-3 group"
                 >

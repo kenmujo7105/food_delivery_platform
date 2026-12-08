@@ -1,13 +1,16 @@
 import { useAuthStore } from '@/stores/auth.store';
 import type {
+  AuthPublicConfig,
   AuthResponse,
   Delivery,
   DeliveryStatus,
+  GoogleAuthResponse,
   HealthResponse,
   MenuItem,
   NotificationItem,
   Order,
   OrderStatus,
+  OtpSentResponse,
   PaginatedResponse,
   PaymentMethod,
   PaymentRecord,
@@ -124,6 +127,8 @@ export const api = {
   health: () => request<HealthResponse>('/health', { auth: false, timeoutMs: 5000 }),
 
   // ───────────── Auth & Users ─────────────
+  authConfig: () => request<AuthPublicConfig>('/api/auth/config', { auth: false, timeoutMs: 5000 }),
+
   login: (email: string, password: string) =>
     request<AuthResponse>('/api/auth/login', {
       method: 'POST',
@@ -131,15 +136,71 @@ export const api = {
       auth: false,
     }),
 
+  sendRegisterOtp: (payload: {
+    email: string;
+    password: string;
+    fullName: string;
+    phone: string;
+    address?: string;
+    role?: 'customer' | 'restaurant_owner' | 'shipper';
+  }) =>
+    request<OtpSentResponse>('/api/auth/register/send-otp', {
+      method: 'POST',
+      body: payload,
+      auth: false,
+    }),
+
   register: (payload: {
     email: string;
     password: string;
     fullName: string;
-    phone?: string;
+    phone: string;
+    address?: string;
+    role?: 'customer' | 'restaurant_owner' | 'shipper';
+    otp: string;
+  }) =>
+    request<AuthResponse>('/api/auth/register', {
+      method: 'POST',
+      body: payload,
+      auth: false,
+    }),
+
+  forgotPassword: (email: string) =>
+    request<OtpSentResponse>('/api/auth/forgot-password', {
+      method: 'POST',
+      body: { email },
+      auth: false,
+    }),
+
+  verifyResetOtp: (email: string, otp: string) =>
+    request<{ message: string; resetToken: string; expiresInSeconds: number }>('/api/auth/verify-reset-otp', {
+      method: 'POST',
+      body: { email, otp },
+      auth: false,
+    }),
+
+  resetPassword: (payload: { email: string; newPassword: string; otp?: string; resetToken?: string }) =>
+    request<{ message: string }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: payload,
+      auth: false,
+    }),
+
+  googleAuth: (credential: string, role?: 'customer' | 'restaurant_owner' | 'shipper') =>
+    request<GoogleAuthResponse>('/api/auth/google', {
+      method: 'POST',
+      body: { credential, ...(role ? { role } : {}) },
+      auth: false,
+    }),
+
+  googleComplete: (payload: {
+    registrationToken: string;
+    fullName: string;
+    phone: string;
     address?: string;
     role?: 'customer' | 'restaurant_owner' | 'shipper';
   }) =>
-    request<AuthResponse>('/api/auth/register', {
+    request<AuthResponse>('/api/auth/google/complete', {
       method: 'POST',
       body: payload,
       auth: false,
@@ -150,7 +211,7 @@ export const api = {
   updateProfile: (payload: { fullName?: string; phone?: string; address?: string }) =>
     request<User>('/api/users/me', { method: 'PUT', body: payload }),
 
-  changePassword: (payload: { currentPassword: string; newPassword: string }) =>
+  changePassword: (payload: { currentPassword?: string; newPassword: string }) =>
     request<void>('/api/users/me/password', { method: 'PUT', body: payload }),
 
   listUsers: (params?: { role?: UserRole; search?: string; page?: number; limit?: number }) =>

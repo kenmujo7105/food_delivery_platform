@@ -55,7 +55,15 @@ async function sagaTests({ owner, owner2, customer, admin }) {
 
   // Khách hàng mới -> ví 0đ, nạp 300.000đ để kết quả kiểm thử luôn xác định
   const email = `saga_${Date.now()}@food.local`;
-  const buyer = (await call('POST', '/api/auth/register', { body: { email, password: '123456', fullName: 'Saga Tester' } })).data.accessToken;
+  const phone = `037${String(Date.now()).slice(-7)}`;
+  const otpRes = await call('POST', '/api/auth/register/send-otp', {
+    body: { email, password: '123456', fullName: 'Saga Tester', phone },
+  });
+  const buyer = (
+    await call('POST', '/api/auth/register', {
+      body: { email, password: '123456', fullName: 'Saga Tester', phone, otp: otpRes.data?.devOtp },
+    })
+  ).data.accessToken;
   const balance = async () => (await call('GET', '/api/wallets/me', { token: buyer })).data.balance;
   const topUp = await call('POST', '/api/wallets/me/top-up', { token: buyer, body: { amount: 300000 } });
   check('Nạp ví 300.000đ', topUp.data?.balance === 300000, topUp);
@@ -170,8 +178,27 @@ async function main() {
   check('Token giả -> 401', (await call('GET', '/api/users/me', { token: 'abc.def.ghi' })).status === 401);
   check('Khách gọi API admin -> 403', (await call('GET', '/api/users', { token: customer })).status === 403);
   const email = `test_${Date.now()}@food.local`;
-  const reg = await call('POST', '/api/auth/register', { body: { email, password: '123456', fullName: 'Test User' } });
-  check('Đăng ký tài khoản mới', reg.status === 201 && reg.data.user.role === 'customer', reg);
+  const phone = `038${String(Date.now()).slice(-7)}`;
+  const fakePhoneRes = await call('POST', '/api/auth/register/send-otp', {
+    body: { email, password: '123456', fullName: 'Test User', phone: '0123456789' },
+  });
+  check('Chặn SĐT không hợp lệ -> 400', fakePhoneRes.status === 400, fakePhoneRes);
+  const sendOtp = await call('POST', '/api/auth/register/send-otp', {
+    body: { email, password: '123456', fullName: 'Test User', phone },
+  });
+  check('Gửi OTP đăng ký -> 200', sendOtp.status === 200 && !!sendOtp.data?.devOtp, sendOtp);
+  const reg = await call('POST', '/api/auth/register', {
+    body: { email, password: '123456', fullName: 'Test User', phone, otp: sendOtp.data?.devOtp },
+  });
+  check('Xác nhận OTP & đăng ký tài khoản mới', reg.status === 201 && reg.data.user.role === 'customer', reg);
+  const forgotRes = await call('POST', '/api/auth/forgot-password', { body: { email } });
+  check('Quên mật khẩu gửi OTP -> 200', forgotRes.status === 200 && !!forgotRes.data?.devOtp, forgotRes);
+  const resetRes = await call('POST', '/api/auth/reset-password', {
+    body: { email, otp: forgotRes.data?.devOtp, newPassword: 'newpassword123' },
+  });
+  check('Đặt lại mật khẩu bằng OTP -> 200', resetRes.status === 200, resetRes);
+  const relogin = await call('POST', '/api/auth/login', { body: { email, password: 'newpassword123' } });
+  check('Đăng nhập bằng mật khẩu mới -> 200', relogin.status === 200 && !!relogin.data?.accessToken, relogin);
   const invalid = await call('POST', '/api/auth/register', { body: { email: 'not-an-email', password: '1' } });
   check('Dữ liệu sai -> 400 kèm chi tiết', invalid.status === 400 && invalid.data.error.details?.length > 0, invalid);
 

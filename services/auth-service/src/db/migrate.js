@@ -4,19 +4,45 @@ const db = require('./index');
 async function migrate() {
   await db.query(`
     CREATE TABLE IF NOT EXISTS users (
-      id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      email         VARCHAR(255) NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL,
-      full_name     VARCHAR(255) NOT NULL,
-      phone         VARCHAR(20),
-      address       TEXT,
-      role          VARCHAR(30) NOT NULL
-                    CHECK (role IN ('customer', 'restaurant_owner', 'shipper', 'admin')),
-      is_active     BOOLEAN NOT NULL DEFAULT TRUE,
-      created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      email          VARCHAR(255) NOT NULL UNIQUE,
+      password_hash  TEXT,
+      full_name      VARCHAR(255) NOT NULL,
+      phone          VARCHAR(20),
+      address        TEXT,
+      role           VARCHAR(30) NOT NULL
+                     CHECK (role IN ('customer', 'restaurant_owner', 'shipper', 'admin')),
+      google_id      VARCHAR(255) UNIQUE,
+      avatar_url     TEXT,
+      auth_provider  VARCHAR(30) NOT NULL DEFAULT 'local',
+      email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+      is_active      BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS google_id VARCHAR(255);
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider VARCHAR(30) NOT NULL DEFAULT 'local';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE;
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id) WHERE google_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
+    CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone IS NOT NULL;
+
+    CREATE TABLE IF NOT EXISTS otp_codes (
+      id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      email        VARCHAR(255) NOT NULL,
+      purpose      VARCHAR(30) NOT NULL CHECK (purpose IN ('register', 'reset_password')),
+      code_hash    TEXT NOT NULL,
+      attempts     INT NOT NULL DEFAULT 0,
+      expires_at   TIMESTAMPTZ NOT NULL,
+      consumed_at  TIMESTAMPTZ,
+      created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_otp_email_purpose ON otp_codes(email, purpose, created_at DESC);
   `);
   console.log('[db] migration done');
 }
@@ -37,8 +63,8 @@ async function seed() {
   const hash = await bcrypt.hash('123456', 10);
   for (const u of DEMO_USERS) {
     await db.query(
-      `INSERT INTO users (id, email, password_hash, full_name, phone, address, role)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO users (id, email, password_hash, full_name, phone, address, role, email_verified)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
        ON CONFLICT (email) DO NOTHING`,
       [u.id, u.email, hash, u.fullName, u.phone, u.address || null, u.role],
     );

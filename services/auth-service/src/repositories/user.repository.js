@@ -8,6 +8,10 @@ const toUser = (row) =>
     phone: row.phone,
     address: row.address,
     role: row.role,
+    avatarUrl: row.avatar_url || null,
+    authProvider: row.auth_provider || 'local',
+    emailVerified: Boolean(row.email_verified),
+    hasPassword: Boolean(row.password_hash),
     isActive: row.is_active,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -18,16 +22,66 @@ async function findByEmail(email) {
   return rows[0];
 }
 
+async function findByPhone(phone) {
+  if (!phone) return null;
+  const { rows } = await db.query('SELECT * FROM users WHERE phone = $1', [phone]);
+  return rows[0];
+}
+
+async function findByGoogleId(googleId) {
+  if (!googleId) return null;
+  const { rows } = await db.query('SELECT * FROM users WHERE google_id = $1', [googleId]);
+  return rows[0];
+}
+
 async function findById(id) {
   const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [id]);
   return rows[0];
 }
 
-async function create({ email, passwordHash, fullName, phone, address, role }) {
+async function create({
+  email,
+  passwordHash = null,
+  fullName,
+  phone,
+  address,
+  role,
+  googleId = null,
+  avatarUrl = null,
+  authProvider = 'local',
+  emailVerified = false,
+}) {
   const { rows } = await db.query(
-    `INSERT INTO users (email, password_hash, full_name, phone, address, role)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-    [email.toLowerCase(), passwordHash, fullName, phone || null, address || null, role],
+    `INSERT INTO users (
+       email, password_hash, full_name, phone, address, role,
+       google_id, avatar_url, auth_provider, email_verified
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+    [
+      email.toLowerCase(),
+      passwordHash,
+      fullName,
+      phone || null,
+      address || null,
+      role,
+      googleId,
+      avatarUrl,
+      authProvider,
+      emailVerified,
+    ],
+  );
+  return rows[0];
+}
+
+async function linkGoogleAccount(id, { googleId, avatarUrl }) {
+  const { rows } = await db.query(
+    `UPDATE users SET
+       google_id = COALESCE(google_id, $2),
+       avatar_url = COALESCE(avatar_url, $3),
+       email_verified = TRUE,
+       updated_at = NOW()
+     WHERE id = $1 RETURNING *`,
+    [id, googleId, avatarUrl || null],
   );
   return rows[0];
 }
@@ -78,4 +132,16 @@ async function list({ role, search, page, limit }) {
   return { items: rows.map(toUser), total: countRows[0].total, page, limit };
 }
 
-module.exports = { toUser, findByEmail, findById, create, updateProfile, updatePassword, setActive, list };
+module.exports = {
+  toUser,
+  findByEmail,
+  findByPhone,
+  findByGoogleId,
+  findById,
+  create,
+  linkGoogleAccount,
+  updateProfile,
+  updatePassword,
+  setActive,
+  list,
+};

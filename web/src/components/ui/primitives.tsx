@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { AlertCircle, ChevronLeft, ChevronRight, Inbox, Loader2, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertCircle, ChevronLeft, ChevronRight, Eye, EyeOff, Inbox, Loader2, X } from 'lucide-react';
 import { cn } from '@/lib/format';
 
 // ───────────── Button ─────────────
@@ -83,6 +83,53 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
   },
 );
 Input.displayName = 'Input';
+
+export type PasswordInputProps = Omit<InputProps, 'type'>;
+
+export const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputProps>(
+  ({ className, label, error, hint, id, ...props }, ref) => {
+    const [visible, setVisible] = useState(false);
+    const inputId = id || (label ? `pw-${label.toLowerCase().replace(/\s+/g, '-')}` : undefined);
+
+    return (
+      <div className="space-y-1.5">
+        {label && (
+          <label htmlFor={inputId} className="block text-xs font-semibold text-gray-700">
+            {label}
+          </label>
+        )}
+        <div className="relative">
+          <input
+            ref={ref}
+            id={inputId}
+            type={visible ? 'text' : 'password'}
+            className={cn(
+              'w-full h-10 pl-3.5 pr-10 rounded-xl border bg-white text-sm text-gray-900 placeholder:text-gray-400 transition focus:outline-none focus:ring-2 focus:ring-[#EE4D2D]/20 focus:border-[#EE4D2D]',
+              error ? 'border-red-400 focus:border-red-500 focus:ring-red-200' : 'border-gray-200',
+              className,
+            )}
+            {...props}
+          />
+          <button
+            type="button"
+            onClick={() => setVisible((v) => !v)}
+            aria-label={visible ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+            title={visible ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition focus:outline-none focus:ring-2 focus:ring-[#EE4D2D]/20"
+          >
+            {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+          </button>
+        </div>
+        {error ? (
+          <p className="text-xs text-red-600">{error}</p>
+        ) : hint ? (
+          <p className="text-xs text-gray-500">{hint}</p>
+        ) : null}
+      </div>
+    );
+  },
+);
+PasswordInput.displayName = 'PasswordInput';
 
 export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
   label?: string;

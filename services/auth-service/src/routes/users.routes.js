@@ -3,20 +3,33 @@ const bcrypt = require('bcryptjs');
 const { z } = require('zod');
 const users = require('../repositories/user.repository');
 const { requireUser, requireRole, validate } = require('../middleware');
-const { notFound, badRequest } = require('../lib/errors');
+const { notFound, badRequest, conflict } = require('../lib/errors');
+const { validateRealVnPhone } = require('../lib/phone');
 
 const router = express.Router();
 router.use(requireUser);
 
+const optionalRealPhoneSchema = z
+  .string()
+  .trim()
+  .superRefine((val, ctx) => {
+    const check = validateRealVnPhone(val);
+    if (!check.valid) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: check.message });
+    }
+  })
+  .transform((val) => validateRealVnPhone(val).normalized)
+  .optional();
+
 const profileSchema = z.object({
-  fullName: z.string().min(2).max(255).optional(),
-  phone: z.string().regex(/^[0-9+]{9,15}$/).optional(),
-  address: z.string().max(500).optional(),
+  fullName: z.string().trim().min(2).max(255).optional(),
+  phone: optionalRealPhoneSchema,
+  address: z.string().trim().max(500).optional(),
 });
 
 const passwordSchema = z.object({
-  currentPassword: z.string().min(1),
-  newPassword: z.string().min(6).max(100),
+  currentPassword: z.string().optional(),
+  newPassword: z.string().min(6, 'Mật khẩu mới tối thiểu 6 ký tự').max(100),
 });
 
 const listSchema = z.object({
@@ -35,6 +48,12 @@ router.get('/me', async (req, res) => {
 });
 
 router.put('/me', validate(profileSchema), async (req, res) => {
+  if (req.validated.phone) {
+    const existing = await users.findByPhone(req.validated.phone);
+    if (existing && existing.id !== req.user.id) {
+      throw conflict('Số điện thoại đã được sử dụng bởi tài khoản khác');
+    }
+  }
   const user = await users.updateProfile(req.user.id, req.validated);
   if (!user) throw notFound('User not found');
   res.json(users.toUser(user));
@@ -43,9 +62,16 @@ router.put('/me', validate(profileSchema), async (req, res) => {
 router.put('/me/password', validate(passwordSchema), async (req, res) => {
   const user = await users.findById(req.user.id);
   if (!user) throw notFound('User not found');
-  if (!(await bcrypt.compare(req.validated.currentPassword, user.password_hash))) {
-    throw badRequest('Current password is incorrect');
+
+  if (user.password_hash) {
+    if (!req.validated.currentPassword) {
+      throw badRequest('Vui lòng nhập mật khẩu hiện tại');
+    }
+    if (!(await bcrypt.compare(req.validated.currentPassword, user.password_hash))) {
+      throw badRequest('Mật khẩu hiện tại không chính xác');
+    }
   }
+
   await users.updatePassword(user.id, await bcrypt.hash(req.validated.newPassword, 10));
   res.status(204).end();
 });

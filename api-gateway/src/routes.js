@@ -24,7 +24,12 @@ const routes = [
  * Gateway vẫn chuyển tiếp danh tính để service biết ai đang gọi.
  */
 const publicRoutes = [
-  { method: 'POST', pattern: /^\/api\/auth\/(login|register)\/?$/ },
+  { method: 'GET', pattern: /^\/api\/auth\/config\/?$/ },
+  {
+    method: 'POST',
+    pattern:
+      /^\/api\/auth\/(login|register|register\/send-otp|forgot-password|verify-reset-otp|reset-password|google|google\/complete)\/?$/,
+  },
   { method: 'GET', pattern: /^\/api\/restaurants(\/[^/]+(\/menu)?)?\/?$/ },
 ];
 

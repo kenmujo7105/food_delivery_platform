@@ -7,6 +7,10 @@ export interface User {
   phone?: string | null;
   address?: string | null;
   role: UserRole;
+  avatarUrl?: string | null;
+  authProvider?: 'local' | 'google';
+  emailVerified?: boolean;
+  hasPassword?: boolean;
   isActive?: boolean;
   createdAt?: string;
 }
@@ -14,6 +18,35 @@ export interface User {
 export interface AuthResponse {
   accessToken: string;
   user: User;
+  isNewUser?: boolean;
+}
+
+export interface AuthPublicConfig {
+  googleClientId: string | null;
+  googleEnabled: boolean;
+  otpEmailConfigured: boolean;
+}
+
+export interface OtpSentResponse {
+  message: string;
+  email: string;
+  expiresInSeconds: number;
+  resendAfterSeconds: number;
+  deliveryMode: 'smtp' | 'dev';
+  devOtp?: string;
+}
+
+export interface GoogleAuthResponse {
+  needsRegistration: boolean;
+  isNewUser?: boolean;
+  accessToken?: string;
+  user?: User;
+  registrationToken?: string;
+  googleProfile?: {
+    email: string;
+    fullName: string;
+    avatarUrl?: string | null;
+  };
 }
 
 export type RestaurantStatus = 'pending' | 'approved' | 'rejected' | 'suspended';

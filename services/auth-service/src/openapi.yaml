@@ -1,9 +1,9 @@
 openapi: 3.0.3
 info:
   title: Auth Service
-  version: 1.0.0
+  version: 1.1.0
   description: |
-    Quản lý người dùng & xác thực (JWT).
+    Quản lý người dùng & xác thực (JWT, OTP đăng ký, Quên/Đặt lại mật khẩu, Google OAuth).
     Khi gọi qua API Gateway, header `Authorization: Bearer <token>` được Gateway xác thực
     và chuyển thành các header `x-user-id`, `x-user-role`, `x-user-email`.
 servers:
@@ -28,6 +28,10 @@ components:
         phone: { type: string, nullable: true }
         address: { type: string, nullable: true }
         role: { type: string, enum: [customer, restaurant_owner, shipper, admin] }
+        avatarUrl: { type: string, nullable: true }
+        authProvider: { type: string, enum: [local, google] }
+        emailVerified: { type: boolean }
+        hasPassword: { type: boolean }
         isActive: { type: boolean }
         createdAt: { type: string, format: date-time }
     AuthResponse:
@@ -35,6 +39,15 @@ components:
       properties:
         accessToken: { type: string }
         user: { $ref: '#/components/schemas/User' }
+    OtpSentResponse:
+      type: object
+      properties:
+        message: { type: string }
+        email: { type: string }
+        expiresInSeconds: { type: integer }
+        resendAfterSeconds: { type: integer }
+        deliveryMode: { type: string, enum: [smtp, dev] }
+        devOtp: { type: string }
     Error:
       type: object
       properties:
@@ -44,28 +57,58 @@ components:
             message: { type: string }
             details: { type: array, items: { type: object } }
 paths:
-  /auth/register:
+  /auth/config:
+    get:
+      tags: [Auth]
+      summary: Cấu hình xác thực công khai (Google Client ID, trạng thái SMTP)
+      responses:
+        '200': { description: OK }
+  /auth/register/send-otp:
     post:
       tags: [Auth]
-      summary: Đăng ký tài khoản
+      summary: Gửi mã OTP xác nhận đăng ký (kiểm tra SĐT thực Việt Nam)
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [email, password, fullName]
+              required: [email, password, fullName, phone]
               properties:
                 email: { type: string, example: newuser@food.local }
                 password: { type: string, example: '123456' }
                 fullName: { type: string, example: Lê Thị Mới }
-                phone: { type: string, example: '0912345678' }
+                phone: { type: string, example: '0374940509' }
                 address: { type: string }
                 role: { type: string, enum: [customer, restaurant_owner, shipper], default: customer }
       responses:
+        '200': { description: OTP đã gửi, content: { application/json: { schema: { $ref: '#/components/schemas/OtpSentResponse' } } } }
+        '400': { description: Validation failed }
+        '409': { description: Email hoặc SĐT đã tồn tại }
+        '429': { description: Gửi lại quá nhanh }
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Xác nhận OTP & hoàn tất đăng ký tài khoản
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, fullName, phone, otp]
+              properties:
+                email: { type: string, example: newuser@food.local }
+                password: { type: string, example: '123456' }
+                fullName: { type: string, example: Lê Thị Mới }
+                phone: { type: string, example: '0374940509' }
+                address: { type: string }
+                role: { type: string, enum: [customer, restaurant_owner, shipper], default: customer }
+                otp: { type: string, example: '123456' }
+      responses:
         '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } } }
-        '400': { description: Validation failed, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '409': { description: Email đã tồn tại }
+        '400': { description: Validation failed hoặc OTP sai/hết hạn, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: Email hoặc SĐT đã tồn tại }
   /auth/login:
     post:
       tags: [Auth]
@@ -83,6 +126,91 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } } }
         '401': { description: Sai thông tin đăng nhập }
+  /auth/forgot-password:
+    post:
+      tags: [Auth]
+      summary: Gửi OTP đặt lại mật khẩu
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string }
+      responses:
+        '200': { description: OTP đã gửi, content: { application/json: { schema: { $ref: '#/components/schemas/OtpSentResponse' } } } }
+        '404': { description: Không tìm thấy tài khoản }
+  /auth/verify-reset-otp:
+    post:
+      tags: [Auth]
+      summary: Xác thực OTP đặt lại mật khẩu để nhận resetToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, otp]
+              properties:
+                email: { type: string }
+                otp: { type: string }
+      responses:
+        '200': { description: OTP hợp lệ }
+        '400': { description: OTP sai hoặc hết hạn }
+  /auth/reset-password:
+    post:
+      tags: [Auth]
+      summary: Đặt lại mật khẩu mới (bằng resetToken hoặc OTP)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, newPassword]
+              properties:
+                email: { type: string }
+                newPassword: { type: string }
+                otp: { type: string }
+                resetToken: { type: string }
+      responses:
+        '200': { description: Đặt lại mật khẩu thành công }
+  /auth/google:
+    post:
+      tags: [Auth]
+      summary: Đăng nhập hoặc bắt đầu đăng ký bằng Google ID Token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [credential]
+              properties:
+                credential: { type: string }
+      responses:
+        '200': { description: Thành công hoặc yêu cầu bổ sung SĐT thực để hoàn tất đăng ký }
+  /auth/google/complete:
+    post:
+      tags: [Auth]
+      summary: Hoàn tất đăng ký Google (bắt buộc nhập SĐT thực & chọn vai trò)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [registrationToken, fullName, phone]
+              properties:
+                registrationToken: { type: string }
+                fullName: { type: string }
+                phone: { type: string, example: '0374940509' }
+                address: { type: string }
+                role: { type: string, enum: [customer, restaurant_owner, shipper], default: customer }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } } }
   /users/me:
     get:
       tags: [Users]
@@ -108,14 +236,14 @@ paths:
   /users/me/password:
     put:
       tags: [Users]
-      summary: Đổi mật khẩu
+      summary: Đổi hoặc tạo mật khẩu
       security: [{ bearerAuth: [] }]
       requestBody:
         content:
           application/json:
             schema:
               type: object
-              required: [currentPassword, newPassword]
+              required: [newPassword]
               properties:
                 currentPassword: { type: string }
                 newPassword: { type: string }

@@ -11,6 +11,7 @@ const unauthorized = (msg = 'Unauthorized') => new HttpError(401, msg);
 const forbidden = (msg = 'Forbidden') => new HttpError(403, msg);
 const notFound = (msg = 'Not found') => new HttpError(404, msg);
 const conflict = (msg) => new HttpError(409, msg);
+const tooManyRequests = (msg, details) => new HttpError(429, msg, details);
 
 function notFoundHandler(req, res) {
   res.status(404).json({ error: { message: `Route ${req.method} ${req.originalUrl} not found` } });
@@ -28,4 +29,14 @@ function errorHandler(err, req, res, next) {
   });
 }
 
-module.exports = { HttpError, badRequest, unauthorized, forbidden, notFound, conflict, notFoundHandler, errorHandler };
+module.exports = {
+  HttpError,
+  badRequest,
+  unauthorized,
+  forbidden,
+  notFound,
+  conflict,
+  tooManyRequests,
+  notFoundHandler,
+  errorHandler,
+};
