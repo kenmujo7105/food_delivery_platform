@@ -1,11 +1,37 @@
 export type UserRole = 'customer' | 'restaurant_owner' | 'shipper' | 'admin';
 
+export interface UserAddress {
+  id: string;
+  userId?: string;
+  label: string;
+  formattedAddress: string;
+  detail?: string | null;
+  latitude: number;
+  longitude: number;
+  placeId?: string | null;
+  isDefault: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface MapAddressInput {
+  label?: string;
+  formattedAddress: string;
+  detail?: string | null;
+  latitude: number;
+  longitude: number;
+  placeId?: string | null;
+  isDefault?: boolean;
+}
+
 export interface User {
   id: string;
   email: string;
   fullName: string;
   phone?: string | null;
   address?: string | null;
+  addresses?: UserAddress[];
+  defaultAddress?: UserAddress | null;
   role: UserRole;
   avatarUrl?: string | null;
   authProvider?: 'local' | 'google';
@@ -24,6 +50,8 @@ export interface AuthResponse {
 export interface AuthPublicConfig {
   googleClientId: string | null;
   googleEnabled: boolean;
+  googleMapsApiKey: string | null;
+  googleMapsEnabled: boolean;
   otpEmailConfigured: boolean;
 }
 
@@ -57,6 +85,9 @@ export interface Restaurant {
   name: string;
   description?: string;
   address: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  placeId?: string | null;
   phone?: string;
   imageUrl?: string;
   cuisines: string[];
@@ -118,6 +149,9 @@ export interface Order {
     id: string;
     name: string;
     ownerId: string;
+    address?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
   };
   shipperId?: string | null;
   status: OrderStatus;
@@ -130,6 +164,9 @@ export interface Order {
   deliveryFee: number;
   total: number;
   deliveryAddress: string;
+  deliveryLat?: number | null;
+  deliveryLng?: number | null;
+  deliveryPlaceId?: string | null;
   phone: string;
   note?: string | null;
   cancelReason?: string | null;
@@ -182,7 +219,11 @@ export interface Delivery {
   status: DeliveryStatus;
   shipper_id?: string | null;
   customer_address?: string | null;
+  customer_lat?: number | null;
+  customer_lng?: number | null;
   restaurant_address?: string | null;
+  restaurant_lat?: number | null;
+  restaurant_lng?: number | null;
   restaurant_name?: string | null;
   customer_phone?: string | null;
   total?: number | null;

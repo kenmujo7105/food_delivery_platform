@@ -4,7 +4,14 @@ const toOrder = (row, items, history) =>
   row && {
     id: row.id,
     customerId: row.customer_id,
-    restaurant: { id: row.restaurant_id, name: row.restaurant_name, ownerId: row.restaurant_owner_id },
+    restaurant: {
+      id: row.restaurant_id,
+      name: row.restaurant_name,
+      ownerId: row.restaurant_owner_id,
+      address: row.restaurant_address || null,
+      latitude: row.restaurant_lat != null ? Number(row.restaurant_lat) : null,
+      longitude: row.restaurant_lng != null ? Number(row.restaurant_lng) : null,
+    },
     shipperId: row.shipper_id,
     status: row.status,
     payment: { method: row.payment_method, status: row.payment_status, id: row.payment_id },
@@ -12,6 +19,9 @@ const toOrder = (row, items, history) =>
     deliveryFee: row.delivery_fee,
     total: row.total,
     deliveryAddress: row.delivery_address,
+    deliveryLat: row.delivery_lat != null ? Number(row.delivery_lat) : null,
+    deliveryLng: row.delivery_lng != null ? Number(row.delivery_lng) : null,
+    deliveryPlaceId: row.delivery_place_id || null,
     phone: row.phone,
     note: row.note,
     cancelReason: row.cancel_reason,
@@ -56,11 +66,34 @@ async function findDetailed(id) {
 
 async function insertOrder(client, o) {
   const { rows } = await client.query(
-    `INSERT INTO orders (customer_id, restaurant_id, restaurant_name, restaurant_owner_id, status,
-       payment_method, subtotal, delivery_fee, total, delivery_address, phone, note)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
-    [o.customerId, o.restaurantId, o.restaurantName, o.restaurantOwnerId, o.status, o.paymentMethod,
-      o.subtotal, o.deliveryFee, o.total, o.deliveryAddress, o.phone, o.note || null],
+    `INSERT INTO orders (
+       customer_id, restaurant_id, restaurant_name, restaurant_owner_id, status,
+       payment_method, subtotal, delivery_fee, total,
+       delivery_address, delivery_lat, delivery_lng, delivery_place_id,
+       restaurant_address, restaurant_lat, restaurant_lng,
+       phone, note
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING *`,
+    [
+      o.customerId,
+      o.restaurantId,
+      o.restaurantName,
+      o.restaurantOwnerId,
+      o.status,
+      o.paymentMethod,
+      o.subtotal,
+      o.deliveryFee,
+      o.total,
+      o.deliveryAddress,
+      o.deliveryLat ?? null,
+      o.deliveryLng ?? null,
+      o.deliveryPlaceId || null,
+      o.restaurantAddress || null,
+      o.restaurantLat ?? null,
+      o.restaurantLng ?? null,
+      o.phone,
+      o.note || null,
+    ],
   );
   const order = rows[0];
   for (const item of o.items) {

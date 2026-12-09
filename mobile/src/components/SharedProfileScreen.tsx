@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -10,11 +10,13 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { GoogleMapAddressPickerModal } from '@/components/GoogleMapAddressPickerModal';
+import { ServerUrlModal } from '@/components/ServerUrlModal';
 import { COLORS, DEMO_ACCOUNTS, ROLE_LABELS } from '@/constants/foodTheme';
 import { useAuth } from '@/context/AuthContext';
-import { useCart } from '@/context/CartContext';
-import { ServerUrlModal } from '@/components/ServerUrlModal';
-import type { UserRole } from '@/types/api';
+import { api } from '@/lib/api';
+import { buildGoogleMapsPlaceUrl, openGoogleMapsUrl } from '@/lib/maps';
+import type { MapAddressInput, UserAddress, UserRole } from '@/types/api';
 
 export function getHomeRouteForRole(role: UserRole) {
   if (role === 'restaurant_owner') return '/(owner)' as const;
@@ -23,16 +25,95 @@ export function getHomeRouteForRole(role: UserRole) {
 }
 
 export function SharedProfileScreen() {
-  const { user, apiUrl, login, logout } = useAuth();
-  const { clearCart } = useCart();
+  const { user, apiUrl, login, logout, refreshUser } = useAuth();
   const router = useRouter();
   const [modalVisible, setModalVisible] = useState(false);
   const [switchingEmail, setSwitchingEmail] = useState<string | null>(null);
 
+  const [addresses, setAddresses] = useState<UserAddress[]>(user?.addresses || []);
+  const [loadingAddr, setLoadingAddr] = useState(false);
+  const [addrBusyId, setAddrBusyId] = useState<string | null>(null);
+  const [mapModalVisible, setMapModalVisible] = useState(false);
+  const [editingAddress, setEditingAddress] = useState<UserAddress | null>(null);
+
+  const loadAddresses = useCallback(async () => {
+    if (!user) return;
+    setLoadingAddr(true);
+    try {
+      const list = await api.listAddresses();
+      setAddresses(list);
+    } catch {
+      if (user.addresses) setAddresses(user.addresses);
+    } finally {
+      setLoadingAddr(false);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    void loadAddresses();
+  }, [loadAddresses]);
+
+  const handleSaveAddress = async (picked: MapAddressInput) => {
+    setMapModalVisible(false);
+    setLoadingAddr(true);
+    try {
+      if (editingAddress) {
+        await api.updateAddress(editingAddress.id, {
+          ...picked,
+          isDefault: editingAddress.isDefault,
+        });
+      } else {
+        await api.addAddress({ ...picked, isDefault: addresses.length === 0 });
+      }
+      await Promise.all([loadAddresses(), refreshUser()]);
+    } catch (err: any) {
+      Alert.alert('Không thể lưu địa chỉ', err?.message || 'Vui lòng thử lại');
+    } finally {
+      setEditingAddress(null);
+      setLoadingAddr(false);
+    }
+  };
+
+  const handleSetDefault = async (addressId: string) => {
+    setAddrBusyId(addressId);
+    try {
+      await api.setDefaultAddress(addressId);
+      await Promise.all([loadAddresses(), refreshUser()]);
+    } catch (err: any) {
+      Alert.alert('Lỗi', err?.message || 'Không thể đặt địa chỉ mặc định');
+    } finally {
+      setAddrBusyId(null);
+    }
+  };
+
+  const handleDeleteAddress = (addr: UserAddress) => {
+    if (addresses.length <= 1) {
+      Alert.alert('Không thể xoá', 'Mỗi tài khoản phải giữ ít nhất 1 địa chỉ. Hãy thêm địa chỉ mới trước khi xoá.');
+      return;
+    }
+    Alert.alert('Xoá địa chỉ?', `Bạn có chắc muốn xoá "${addr.label} - ${addr.formattedAddress}"?`, [
+      { text: 'Huỷ', style: 'cancel' },
+      {
+        text: 'Xoá',
+        style: 'destructive',
+        onPress: async () => {
+          setAddrBusyId(addr.id);
+          try {
+            await api.deleteAddress(addr.id);
+            await Promise.all([loadAddresses(), refreshUser()]);
+          } catch (err: any) {
+            Alert.alert('Không thể xoá', err?.message || 'Vui lòng thử lại');
+          } finally {
+            setAddrBusyId(null);
+          }
+        },
+      },
+    ]);
+  };
+
   const handleSwitchDemo = async (email: string) => {
     setSwitchingEmail(email);
     try {
-      clearCart();
       const nextUser = await login(email, '123456');
       router.replace(getHomeRouteForRole(nextUser.role));
     } catch (err: any) {
@@ -43,7 +124,6 @@ export function SharedProfileScreen() {
   };
 
   const handleLogout = async () => {
-    clearCart();
     await logout();
     router.replace('/(auth)/login');
   };
@@ -73,10 +153,99 @@ export function SharedProfileScreen() {
           <Ionicons name="call-outline" size={18} color={COLORS.textMuted} />
           <Text style={styles.infoText}>{user.phone || 'Chưa cập nhật số điện thoại'}</Text>
         </View>
-        <View style={styles.infoRow}>
-          <Ionicons name="location-outline" size={18} color={COLORS.textMuted} />
-          <Text style={styles.infoText}>{user.address || 'Chưa cập nhật địa chỉ mặc định'}</Text>
+      </View>
+
+      {/* Sổ địa chỉ Google Maps */}
+      <View style={styles.section}>
+        <View style={styles.sectionHeaderRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.sectionTitle}>Sổ địa chỉ (Google Maps)</Text>
+            <Text style={styles.helperText}>Bắt buộc tối thiểu 1 địa chỉ · có thể thêm hoặc đổi bất cứ lúc nào.</Text>
+          </View>
+          <Pressable
+            style={styles.addAddrBtn}
+            onPress={() => {
+              setEditingAddress(null);
+              setMapModalVisible(true);
+            }}
+          >
+            <Ionicons name="add" size={16} color="#fff" />
+            <Text style={styles.addAddrBtnText}>Thêm</Text>
+          </Pressable>
         </View>
+
+        {loadingAddr && addresses.length === 0 ? (
+          <ActivityIndicator color={COLORS.primary} />
+        ) : addresses.length === 0 ? (
+          <Text style={styles.helperText}>Chưa có địa chỉ nào.</Text>
+        ) : (
+          <View style={{ gap: 10 }}>
+            {addresses.map((addr) => {
+              const busy = addrBusyId === addr.id;
+              const isOnly = addresses.length <= 1;
+              return (
+                <View
+                  key={addr.id}
+                  style={[styles.addrCard, addr.isDefault && styles.addrCardDefault]}
+                >
+                  <View style={styles.addrTopRow}>
+                    <Text style={styles.addrLabel}>{addr.label}</Text>
+                    {addr.isDefault && (
+                      <View style={styles.defaultBadge}>
+                        <Text style={styles.defaultBadgeText}>Mặc định</Text>
+                      </View>
+                    )}
+                    <Pressable
+                      style={{ marginLeft: 'auto' }}
+                      onPress={() =>
+                        void openGoogleMapsUrl(
+                          buildGoogleMapsPlaceUrl({
+                            lat: addr.latitude,
+                            lng: addr.longitude,
+                            address: addr.formattedAddress,
+                          }),
+                        )
+                      }
+                    >
+                      <Text style={styles.mapLinkText}>Xem bản đồ</Text>
+                    </Pressable>
+                  </View>
+                  <Text style={styles.addrFormatted}>{addr.formattedAddress}</Text>
+                  {!!addr.detail && <Text style={styles.addrDetail}>Chi tiết: {addr.detail}</Text>}
+
+                  <View style={styles.addrActions}>
+                    {!addr.isDefault && (
+                      <Pressable
+                        style={styles.addrActionBtn}
+                        disabled={busy}
+                        onPress={() => handleSetDefault(addr.id)}
+                      >
+                        <Text style={styles.addrActionText}>Đặt mặc định</Text>
+                      </Pressable>
+                    )}
+                    <Pressable
+                      style={styles.addrActionBtn}
+                      disabled={busy}
+                      onPress={() => {
+                        setEditingAddress(addr);
+                        setMapModalVisible(true);
+                      }}
+                    >
+                      <Text style={styles.addrActionText}>Đổi / Sửa</Text>
+                    </Pressable>
+                    <Pressable
+                      style={[styles.addrActionBtn, isOnly && { opacity: 0.4 }]}
+                      disabled={busy || isOnly}
+                      onPress={() => handleDeleteAddress(addr)}
+                    >
+                      <Text style={[styles.addrActionText, { color: COLORS.danger }]}>Xoá</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        )}
       </View>
 
       <View style={styles.section}>
@@ -137,6 +306,28 @@ export function SharedProfileScreen() {
       </Pressable>
 
       <ServerUrlModal visible={modalVisible} onClose={() => setModalVisible(false)} />
+
+      <GoogleMapAddressPickerModal
+        visible={mapModalVisible}
+        initialValue={
+          editingAddress
+            ? {
+                label: editingAddress.label,
+                formattedAddress: editingAddress.formattedAddress,
+                detail: editingAddress.detail || null,
+                latitude: editingAddress.latitude,
+                longitude: editingAddress.longitude,
+                placeId: editingAddress.placeId || null,
+              }
+            : null
+        }
+        title={editingAddress ? 'Đổi địa chỉ trên Google Maps' : 'Thêm địa chỉ mới'}
+        onClose={() => {
+          setMapModalVisible(false);
+          setEditingAddress(null);
+        }}
+        onConfirm={handleSaveAddress}
+      />
     </ScrollView>
   );
 }
@@ -182,10 +373,55 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
   },
+  sectionHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   sectionTitle: { fontSize: 15, fontWeight: '800', color: COLORS.text },
   helperText: { fontSize: 12, color: COLORS.textMuted, lineHeight: 18 },
   infoRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   infoText: { fontSize: 14, color: COLORS.text, flex: 1 },
+  addAddrBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  addAddrBtnText: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  addrCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.bg,
+    padding: 12,
+    gap: 6,
+  },
+  addrCardDefault: {
+    borderColor: COLORS.primary,
+    backgroundColor: COLORS.primarySoft,
+  },
+  addrTopRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  addrLabel: { fontSize: 13, fontWeight: '800', color: COLORS.text },
+  defaultBadge: {
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  defaultBadgeText: { color: '#fff', fontSize: 10, fontWeight: '800' },
+  mapLinkText: { fontSize: 12, fontWeight: '700', color: COLORS.primary },
+  addrFormatted: { fontSize: 13, color: COLORS.text, lineHeight: 18 },
+  addrDetail: { fontSize: 11, color: COLORS.textMuted },
+  addrActions: { flexDirection: 'row', gap: 8, marginTop: 4, flexWrap: 'wrap' },
+  addrActionBtn: {
+    backgroundColor: COLORS.card,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  addrActionText: { fontSize: 12, fontWeight: '700', color: COLORS.text },
   serverRow: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import {
   COLORS,
   DELIVERY_STATUS_META,
@@ -17,6 +18,7 @@ import {
   formatVnd,
 } from '@/constants/foodTheme';
 import { api } from '@/lib/api';
+import { buildGoogleMapsDirectionsUrl, buildGoogleMapsPlaceUrl, openGoogleMapsUrl } from '@/lib/maps';
 import { StatusBadge } from '@/components/StatusBadge';
 import type { Delivery, DeliveryStatus } from '@/types/api';
 
@@ -109,6 +111,9 @@ export default function ShipperDeliveriesScreen() {
               {formatTime(item.created_at)}
             </Text>
 
+            {!!item.restaurant_address && (
+              <Text style={styles.infoLine}>🏪 Lấy món: {item.restaurant_address}</Text>
+            )}
             {!!item.customer_address && (
               <Text style={styles.infoLine}>📍 Giao tới: {item.customer_address}</Text>
             )}
@@ -121,6 +126,51 @@ export default function ShipperDeliveriesScreen() {
                 {item.payment_method === 'cod' ? 'Thu tiền mặt COD' : 'Đã thanh toán ví'})
               </Text>
             )}
+
+            <View style={styles.mapActionsRow}>
+              {(item.restaurant_address || (item.restaurant_lat != null && item.restaurant_lng != null)) && (
+                <Pressable
+                  style={styles.mapOutlineBtn}
+                  onPress={() =>
+                    void openGoogleMapsUrl(
+                      buildGoogleMapsPlaceUrl({
+                        lat: item.restaurant_lat,
+                        lng: item.restaurant_lng,
+                        address: item.restaurant_address || item.restaurant_name,
+                      }),
+                    )
+                  }
+                >
+                  <Ionicons name="storefront-outline" size={14} color={COLORS.primary} />
+                  <Text style={styles.mapOutlineText}>Vị trí quán</Text>
+                </Pressable>
+              )}
+              {(item.customer_address || (item.customer_lat != null && item.customer_lng != null)) && (
+                <Pressable
+                  style={styles.mapDirBtn}
+                  onPress={() =>
+                    void openGoogleMapsUrl(
+                      buildGoogleMapsDirectionsUrl({
+                        originLat: item.status === 'delivering' ? item.restaurant_lat : undefined,
+                        originLng: item.status === 'delivering' ? item.restaurant_lng : undefined,
+                        originAddress: item.status === 'delivering' ? item.restaurant_address : undefined,
+                        destLat: item.status === 'picking_up' ? item.restaurant_lat : item.customer_lat,
+                        destLng: item.status === 'picking_up' ? item.restaurant_lng : item.customer_lng,
+                        destAddress:
+                          item.status === 'picking_up'
+                            ? item.restaurant_address || item.restaurant_name
+                            : item.customer_address,
+                      }),
+                    )
+                  }
+                >
+                  <Ionicons name="navigate" size={14} color="#fff" />
+                  <Text style={styles.mapDirText}>
+                    {item.status === 'picking_up' ? 'Chỉ đường tới quán' : 'Chỉ đường Google Maps'}
+                  </Text>
+                </Pressable>
+              )}
+            </View>
 
             {stage && item.status !== 'delivered' && item.status !== 'failed' && (
               <View
@@ -242,4 +292,30 @@ const styles = StyleSheet.create({
   btnText: { color: '#fff', fontWeight: '800', fontSize: 14 },
   btnDanger: { backgroundColor: COLORS.dangerSoft },
   btnDangerText: { color: COLORS.danger, fontWeight: '800', fontSize: 14 },
+  mapActionsRow: { flexDirection: 'row', gap: 8, marginTop: 2 },
+  mapOutlineBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    backgroundColor: COLORS.primarySoft,
+  },
+  mapOutlineText: { fontSize: 12, fontWeight: '800', color: COLORS.primary },
+  mapDirBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: COLORS.success,
+  },
+  mapDirText: { fontSize: 12, fontWeight: '800', color: '#fff' },
 });

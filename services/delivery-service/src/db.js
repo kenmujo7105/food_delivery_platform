@@ -49,6 +49,10 @@ async function initDb() {
       ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS total INT;
       ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20);
       ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS order_status VARCHAR(50) DEFAULT 'confirmed';
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS customer_lat DOUBLE PRECISION;
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS customer_lng DOUBLE PRECISION;
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS restaurant_lat DOUBLE PRECISION;
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS restaurant_lng DOUBLE PRECISION;
 
       CREATE TABLE IF NOT EXISTS outbox (
         id UUID PRIMARY KEY,

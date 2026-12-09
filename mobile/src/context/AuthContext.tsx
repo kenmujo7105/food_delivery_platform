@@ -8,7 +8,7 @@ import {
   setUnauthorizedHandler,
 } from '@/lib/api';
 import { deleteItem, getItem, setItem } from '@/lib/storage';
-import type { User } from '@/types/api';
+import type { MapAddressInput, User } from '@/types/api';
 
 const TOKEN_KEY = 'food_delivery_jwt';
 
@@ -22,9 +22,10 @@ interface AuthContextValue {
     email: string;
     password: string;
     fullName: string;
-    phone?: string;
-    address?: string;
+    phone: string;
+    address: MapAddressInput;
     role?: 'customer' | 'restaurant_owner' | 'shipper';
+    otp: string;
   }) => Promise<User>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -94,9 +95,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       email: string;
       password: string;
       fullName: string;
-      phone?: string;
-      address?: string;
+      phone: string;
+      address: MapAddressInput;
       role?: 'customer' | 'restaurant_owner' | 'shipper';
+      otp: string;
     }) => {
       const res = await api.register(payload);
       setAuthToken(res.accessToken);

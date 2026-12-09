@@ -1,18 +1,22 @@
 import { Platform } from 'react-native';
 import { getItem, setItem } from './storage';
 import type {
+  AuthPublicConfig,
   AuthResponse,
   Delivery,
   DeliveryStatus,
   HealthResponse,
+  MapAddressInput,
   MenuItem,
   NotificationItem,
   Order,
   OrderStatus,
+  OtpSentResponse,
   PaginatedResponse,
   PaymentMethod,
   Restaurant,
   User,
+  UserAddress,
   Wallet,
 } from '@/types/api';
 
@@ -137,6 +141,8 @@ export const api = {
   health: () => request<HealthResponse>('/health', { auth: false, timeoutMs: 5000 }),
 
   // Auth & User
+  authConfig: () => request<AuthPublicConfig>('/api/auth/config', { auth: false, timeoutMs: 5000 }),
+
   login: (email: string, password: string) =>
     request<AuthResponse>('/api/auth/login', {
       method: 'POST',
@@ -144,13 +150,28 @@ export const api = {
       auth: false,
     }),
 
+  sendRegisterOtp: (payload: {
+    email: string;
+    password: string;
+    fullName: string;
+    phone: string;
+    address: MapAddressInput;
+    role?: 'customer' | 'restaurant_owner' | 'shipper';
+  }) =>
+    request<OtpSentResponse>('/api/auth/register/send-otp', {
+      method: 'POST',
+      body: payload,
+      auth: false,
+    }),
+
   register: (payload: {
     email: string;
     password: string;
     fullName: string;
-    phone?: string;
-    address?: string;
+    phone: string;
+    address: MapAddressInput;
     role?: 'customer' | 'restaurant_owner' | 'shipper';
+    otp: string;
   }) =>
     request<AuthResponse>('/api/auth/register', {
       method: 'POST',
@@ -159,6 +180,20 @@ export const api = {
     }),
 
   me: () => request<User>('/api/users/me'),
+
+  listAddresses: () => request<UserAddress[]>('/api/users/me/addresses'),
+
+  addAddress: (payload: MapAddressInput) =>
+    request<UserAddress>('/api/users/me/addresses', { method: 'POST', body: payload }),
+
+  updateAddress: (addressId: string, payload: MapAddressInput) =>
+    request<UserAddress>(`/api/users/me/addresses/${addressId}`, { method: 'PUT', body: payload }),
+
+  setDefaultAddress: (addressId: string) =>
+    request<UserAddress>(`/api/users/me/addresses/${addressId}/default`, { method: 'PATCH' }),
+
+  deleteAddress: (addressId: string) =>
+    request<{ addresses: UserAddress[] }>(`/api/users/me/addresses/${addressId}`, { method: 'DELETE' }),
 
   // Restaurants & Menu
   listRestaurants: (params?: { search?: string; cuisine?: string; sort?: string; limit?: number }) => {
@@ -178,6 +213,45 @@ export const api = {
   getRestaurantMenu: (id: string) => request<MenuItem[]>(`/api/restaurants/${id}/menu`),
 
   myRestaurants: () => request<Restaurant[]>('/api/restaurants/mine'),
+
+  createRestaurant: (payload: {
+    name: string;
+    description?: string;
+    address: string;
+    latitude?: number | null;
+    longitude?: number | null;
+    placeId?: string | null;
+    phone?: string;
+    cuisines?: string[];
+    deliveryFee?: number;
+    minOrder?: number;
+    estimatedDeliveryMinutes?: number;
+  }) =>
+    request<Restaurant>('/api/restaurants', {
+      method: 'POST',
+      body: payload,
+    }),
+
+  updateRestaurant: (
+    id: string,
+    payload: Partial<{
+      name: string;
+      description: string;
+      address: string;
+      latitude: number | null;
+      longitude: number | null;
+      placeId: string | null;
+      phone: string;
+      cuisines: string[];
+      deliveryFee: number;
+      minOrder: number;
+      estimatedDeliveryMinutes: number;
+    }>,
+  ) =>
+    request<Restaurant>(`/api/restaurants/${id}`, {
+      method: 'PUT',
+      body: payload,
+    }),
 
   toggleRestaurantOpen: (id: string, isOpen: boolean) =>
     request<Restaurant>(`/api/restaurants/${id}/open`, {
@@ -210,6 +284,9 @@ export const api = {
     restaurantId: string;
     items: { menuItemId: string; quantity: number }[];
     deliveryAddress: string;
+    deliveryLat?: number | null;
+    deliveryLng?: number | null;
+    deliveryPlaceId?: string | null;
     phone: string;
     note?: string;
     paymentMethod: PaymentMethod;

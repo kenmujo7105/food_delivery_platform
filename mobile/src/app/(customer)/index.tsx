@@ -228,7 +228,7 @@ export default function CustomerHomeScreen() {
         />
       )}
 
-      {totalItems > 0 && cartRestaurant && (
+      {user?.role === 'customer' && totalItems > 0 && cartRestaurant && (
         <Pressable style={styles.floatingCart} onPress={() => router.push('/checkout')}>
           <View style={styles.cartBadge}>
             <Text style={styles.cartBadgeText}>{totalItems}</Text>

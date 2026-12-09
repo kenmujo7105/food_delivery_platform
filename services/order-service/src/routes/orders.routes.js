@@ -13,6 +13,9 @@ const createSchema = z.object({
     .min(1)
     .max(50),
   deliveryAddress: z.string().min(5).max(500),
+  deliveryLat: z.number().finite().min(-90).max(90).optional().nullable(),
+  deliveryLng: z.number().finite().min(-180).max(180).optional().nullable(),
+  deliveryPlaceId: z.string().max(255).optional().nullable(),
   phone: z.string().regex(/^[0-9+]{9,15}$/),
   note: z.string().max(500).optional(),
   paymentMethod: z.enum(['cod', 'wallet']),

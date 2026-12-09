@@ -16,12 +16,14 @@ import {
 import { toast } from 'sonner';
 import { GoogleAuthButton } from '@/components/auth/GoogleAuthButton';
 import { OtpInput } from '@/components/auth/OtpInput';
+import { GoogleMapAddressPicker } from '@/components/maps/GoogleMapAddressPicker';
 import { Button, Card, Input, PasswordInput } from '@/components/ui/primitives';
 import { ROLE_META } from '@/constants/status-meta';
 import { api } from '@/lib/api-client';
 import { cn } from '@/lib/format';
 import { validateRealVnPhone } from '@/lib/phone';
 import { useAuthStore } from '@/stores/auth.store';
+import type { MapAddressInput } from '@/types/api';
 
 type RegisterRole = 'customer' | 'restaurant_owner' | 'shipper';
 type RegisterStep = 'form' | 'otp' | 'google_complete';
@@ -59,7 +61,7 @@ export function RegisterPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [phone, setPhone] = useState('');
   const [phoneTouched, setPhoneTouched] = useState(false);
-  const [address, setAddress] = useState('');
+  const [mapAddress, setMapAddress] = useState<MapAddressInput | null>(null);
 
   // OTP state
   const [otp, setOtp] = useState('');
@@ -119,6 +121,10 @@ export function RegisterPage() {
       setError('Mật khẩu xác nhận không khớp');
       return;
     }
+    if (!mapAddress) {
+      setError('Vui lòng chọn ít nhất 1 địa chỉ trên Google Maps để đăng ký');
+      return;
+    }
 
     setLoading(true);
     try {
@@ -127,7 +133,7 @@ export function RegisterPage() {
         password,
         fullName: fullName.trim(),
         phone: check.normalized,
-        address: address.trim() || undefined,
+        address: mapAddress,
         role,
       });
       setPhone(check.normalized);
@@ -148,7 +154,7 @@ export function RegisterPage() {
   }
 
   async function onResendOtp() {
-    if (resendCooldown > 0 || resending) return;
+    if (resendCooldown > 0 || resending || !mapAddress) return;
     setError(null);
     setResending(true);
     try {
@@ -158,7 +164,7 @@ export function RegisterPage() {
         password,
         fullName: fullName.trim(),
         phone: check.valid ? check.normalized : phone.trim(),
-        address: address.trim() || undefined,
+        address: mapAddress,
         role,
       });
       setOtp('');
@@ -189,6 +195,11 @@ export function RegisterPage() {
       return;
     }
 
+    if (!mapAddress) {
+      setError('Vui lòng chọn địa chỉ trên Google Maps');
+      return;
+    }
+
     setLoading(true);
     try {
       const res = await api.register({
@@ -196,7 +207,7 @@ export function RegisterPage() {
         password,
         fullName: fullName.trim(),
         phone: check.normalized,
-        address: address.trim() || undefined,
+        address: mapAddress,
         role,
         otp,
       });
@@ -256,6 +267,10 @@ export function RegisterPage() {
       setError(check.message);
       return;
     }
+    if (!mapAddress) {
+      setError('Vui lòng chọn ít nhất 1 địa chỉ trên Google Maps để hoàn tất đăng ký');
+      return;
+    }
 
     setLoading(true);
     try {
@@ -263,7 +278,7 @@ export function RegisterPage() {
         registrationToken: googlePending.registrationToken,
         fullName: fullName.trim(),
         phone: check.normalized,
-        address: address.trim() || undefined,
+        address: mapAddress,
         role,
       });
       completeSession(res.accessToken, res.user, 'Đăng ký bằng Google thành công!');
@@ -399,11 +414,12 @@ export function RegisterPage() {
                 />
               </div>
 
-              <Input
-                label="Địa chỉ mặc định"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder="Số nhà, đường, quận/huyện, TP.HCM"
+              <GoogleMapAddressPicker
+                title="Địa chỉ mặc định trên Google Maps (bắt buộc)"
+                value={mapAddress}
+                onChange={setMapAddress}
+                defaultLabel={role === 'restaurant_owner' ? 'Cửa hàng' : 'Nhà riêng'}
+                required
               />
 
               <Button type="submit" size="lg" className="w-full mt-2" loading={loading}>
@@ -600,11 +616,12 @@ export function RegisterPage() {
                 )}
               </div>
 
-              <Input
-                label="Địa chỉ mặc định"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder="Số nhà, đường, quận/huyện, TP.HCM"
+              <GoogleMapAddressPicker
+                title="Địa chỉ mặc định trên Google Maps (bắt buộc)"
+                value={mapAddress}
+                onChange={setMapAddress}
+                defaultLabel={role === 'restaurant_owner' ? 'Cửa hàng' : 'Nhà riêng'}
+                required
               />
 
               <Button type="submit" size="lg" className="w-full" loading={loading}>

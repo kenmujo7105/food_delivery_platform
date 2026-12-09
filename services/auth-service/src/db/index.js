@@ -17,8 +17,24 @@ async function waitForConnection(retries = 20) {
   throw new Error('Cannot connect to database');
 }
 
+async function withTransaction(fn) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   query: (text, params) => pool.query(text, params),
   pool,
+  withTransaction,
   waitForConnection,
 };

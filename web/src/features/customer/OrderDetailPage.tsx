@@ -7,6 +7,7 @@ import {
   Check,
   Clock,
   CreditCard,
+  ExternalLink,
   MapPin,
   Phone,
   Radio,
@@ -20,6 +21,7 @@ import { Button, Card, ErrorState, Input, Modal, Skeleton } from '@/components/u
 import { ACTOR_LABELS, ORDER_STATUS_META, ORDER_TIMELINE_STEPS } from '@/constants/status-meta';
 import { api } from '@/lib/api-client';
 import { cn, formatDateTime, formatShortTime, formatVnd, shortId } from '@/lib/format';
+import { buildGoogleMapsPlaceUrl } from '@/lib/google-maps';
 import { useAuthStore } from '@/stores/auth.store';
 
 export function OrderDetailPage() {
@@ -260,9 +262,21 @@ export function OrderDetailPage() {
             <h3 className="text-sm font-bold text-gray-900">Thông tin giao nhận & thanh toán</h3>
             <div className="flex items-start gap-2.5 text-gray-600">
               <MapPin className="h-4 w-4 text-gray-400 shrink-0 mt-0.5" />
-              <div>
+              <div className="space-y-1">
                 <p className="font-semibold text-gray-900">Địa chỉ giao hàng</p>
                 <p>{order.deliveryAddress}</p>
+                <a
+                  href={buildGoogleMapsPlaceUrl({
+                    lat: order.deliveryLat,
+                    lng: order.deliveryLng,
+                    address: order.deliveryAddress,
+                  })}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#EE4D2D] hover:underline"
+                >
+                  Xem vị trí trên Google Maps <ExternalLink className="h-3 w-3" />
+                </a>
               </div>
             </div>
             <div className="flex items-start gap-2.5 text-gray-600">

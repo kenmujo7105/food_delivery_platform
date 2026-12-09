@@ -28,20 +28,53 @@ async function handleEvent(msg) {
 
     // Handle events
     if (type === 'order.confirmed') {
-      const { orderId, deliveryAddress, restaurantName, phone, total, paymentMethod } = payload;
+      const {
+        orderId,
+        deliveryAddress,
+        deliveryLat,
+        deliveryLng,
+        restaurantAddress,
+        restaurantLat,
+        restaurantLng,
+        restaurantName,
+        phone,
+        total,
+        paymentMethod,
+      } = payload;
       // Create a delivery request for the order
       await client.query(
-        `INSERT INTO deliveries (order_id, status, customer_address, restaurant_name, customer_phone, total, payment_method, order_status)
-         VALUES ($1, 'pending', $2, $3, $4, $5, $6, 'confirmed')
+        `INSERT INTO deliveries (
+           order_id, status, customer_address, customer_lat, customer_lng,
+           restaurant_address, restaurant_lat, restaurant_lng,
+           restaurant_name, customer_phone, total, payment_method, order_status
+         )
+         VALUES ($1, 'pending', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'confirmed')
          ON CONFLICT (order_id) DO UPDATE SET
            customer_address = COALESCE(EXCLUDED.customer_address, deliveries.customer_address),
+           customer_lat = COALESCE(EXCLUDED.customer_lat, deliveries.customer_lat),
+           customer_lng = COALESCE(EXCLUDED.customer_lng, deliveries.customer_lng),
+           restaurant_address = COALESCE(EXCLUDED.restaurant_address, deliveries.restaurant_address),
+           restaurant_lat = COALESCE(EXCLUDED.restaurant_lat, deliveries.restaurant_lat),
+           restaurant_lng = COALESCE(EXCLUDED.restaurant_lng, deliveries.restaurant_lng),
            restaurant_name = COALESCE(EXCLUDED.restaurant_name, deliveries.restaurant_name),
            customer_phone = COALESCE(EXCLUDED.customer_phone, deliveries.customer_phone),
            total = COALESCE(EXCLUDED.total, deliveries.total),
            payment_method = COALESCE(EXCLUDED.payment_method, deliveries.payment_method),
            order_status = 'confirmed',
            updated_at = CURRENT_TIMESTAMP`,
-        [orderId, deliveryAddress || null, restaurantName || null, phone || null, total || null, paymentMethod || null]
+        [
+          orderId,
+          deliveryAddress || null,
+          deliveryLat ?? null,
+          deliveryLng ?? null,
+          restaurantAddress || null,
+          restaurantLat ?? null,
+          restaurantLng ?? null,
+          restaurantName || null,
+          phone || null,
+          total || null,
+          paymentMethod || null,
+        ]
       );
       console.log(`[Saga] delivery created for order ${orderId}`);
     } else if (type === 'order.preparing' || type === 'order.ready_for_pickup') {

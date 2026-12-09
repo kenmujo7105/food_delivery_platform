@@ -14,9 +14,11 @@ import {
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { GoogleMapAddressPickerModal } from '@/components/GoogleMapAddressPickerModal';
 import { COLORS, formatVnd } from '@/constants/foodTheme';
 import { api } from '@/lib/api';
-import type { MenuItem, Restaurant } from '@/types/api';
+import { buildGoogleMapsPlaceUrl, openGoogleMapsUrl } from '@/lib/maps';
+import type { MapAddressInput, MenuItem, Restaurant } from '@/types/api';
 
 export default function OwnerRestaurantsScreen() {
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
@@ -31,6 +33,16 @@ export default function OwnerRestaurantsScreen() {
   const [dishPrice, setDishPrice] = useState('');
   const [dishCategory, setDishCategory] = useState('Món chính');
   const [savingDish, setSavingDish] = useState(false);
+
+  // Create / edit restaurant modal
+  const [restModalVisible, setRestModalVisible] = useState(false);
+  const [editingRest, setEditingRest] = useState<Restaurant | null>(null);
+  const [restName, setRestName] = useState('');
+  const [restPhone, setRestPhone] = useState('');
+  const [restFee, setRestFee] = useState('15000');
+  const [restMapAddr, setRestMapAddr] = useState<MapAddressInput | null>(null);
+  const [restMapModal, setRestMapModal] = useState(false);
+  const [savingRest, setSavingRest] = useState(false);
 
   const loadRestaurants = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -120,6 +132,74 @@ export default function OwnerRestaurantsScreen() {
     }
   };
 
+  const openCreateRestaurant = () => {
+    setEditingRest(null);
+    setRestName('');
+    setRestPhone('');
+    setRestFee('15000');
+    setRestMapAddr(null);
+    setRestModalVisible(true);
+  };
+
+  const openEditRestaurant = (r: Restaurant) => {
+    setEditingRest(r);
+    setRestName(r.name);
+    setRestPhone(r.phone || '');
+    setRestFee(String(r.deliveryFee ?? 15000));
+    setRestMapAddr(
+      typeof r.latitude === 'number' && typeof r.longitude === 'number'
+        ? {
+            label: 'Cửa hàng',
+            formattedAddress: r.address,
+            latitude: r.latitude,
+            longitude: r.longitude,
+            placeId: r.placeId || null,
+          }
+        : null,
+    );
+    setRestModalVisible(true);
+  };
+
+  const handleSaveRestaurant = async () => {
+    if (restName.trim().length < 2) {
+      Alert.alert('Thiếu tên quán', 'Tên nhà hàng phải tối thiểu 2 ký tự.');
+      return;
+    }
+    if (!restMapAddr || restMapAddr.formattedAddress.trim().length < 5) {
+      Alert.alert('Bắt buộc chọn vị trí', 'Vui lòng chọn địa chỉ nhà hàng trên Google Maps.');
+      return;
+    }
+    setSavingRest(true);
+    try {
+      const payload = {
+        name: restName.trim(),
+        address: restMapAddr.formattedAddress.trim(),
+        latitude: restMapAddr.latitude,
+        longitude: restMapAddr.longitude,
+        placeId: restMapAddr.placeId || null,
+        phone: restPhone.trim() || undefined,
+        deliveryFee: Math.max(0, parseInt(restFee, 10) || 15000),
+      };
+      if (editingRest) {
+        await api.updateRestaurant(editingRest.id, payload);
+      } else {
+        await api.createRestaurant(payload);
+      }
+      setRestModalVisible(false);
+      await loadRestaurants(true);
+      Alert.alert(
+        'Thành công',
+        editingRest
+          ? 'Đã cập nhật thông tin & vị trí nhà hàng.'
+          : 'Đã gửi đăng ký quán mới! Chờ Admin phê duyệt.',
+      );
+    } catch (err: any) {
+      Alert.alert('Không thể lưu nhà hàng', err?.message || 'Vui lòng thử lại');
+    } finally {
+      setSavingRest(false);
+    }
+  };
+
   if (loading && restaurants.length === 0) {
     return (
       <View style={styles.center}>
@@ -143,6 +223,11 @@ export default function OwnerRestaurantsScreen() {
         />
       }
     >
+      <Pressable style={styles.createRestBtn} onPress={openCreateRestaurant}>
+        <Ionicons name="add-circle-outline" size={18} color="#fff" />
+        <Text style={styles.createRestBtnText}>Đăng ký nhà hàng mới (Google Maps)</Text>
+      </Pressable>
+
       {restaurants.map((rest) => {
         const expanded = expandedId === rest.id;
         const menuItems = menus[rest.id] || [];
@@ -152,6 +237,25 @@ export default function OwnerRestaurantsScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.restName}>{rest.name}</Text>
                 <Text style={styles.restAddress}>{rest.address}</Text>
+                <View style={styles.restActionRow}>
+                  <Pressable
+                    onPress={() =>
+                      void openGoogleMapsUrl(
+                        buildGoogleMapsPlaceUrl({
+                          lat: rest.latitude,
+                          lng: rest.longitude,
+                          address: rest.address,
+                        }),
+                      )
+                    }
+                  >
+                    <Text style={styles.mapLink}>Xem trên Google Maps</Text>
+                  </Pressable>
+                  <Text style={{ color: COLORS.textLight }}>·</Text>
+                  <Pressable onPress={() => openEditRestaurant(rest)}>
+                    <Text style={styles.mapLink}>Sửa quán / Đổi vị trí</Text>
+                  </Pressable>
+                </View>
               </View>
               <View style={styles.switchCol}>
                 <Switch
@@ -252,6 +356,88 @@ export default function OwnerRestaurantsScreen() {
           </View>
         </View>
       </Modal>
+      <Modal
+        visible={restModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setRestModalVisible(false)}
+      >
+        <View style={styles.backdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>
+              {editingRest ? `Sửa quán: ${editingRest.name}` : 'Đăng ký nhà hàng mới'}
+            </Text>
+            <TextInput
+              style={styles.input}
+              value={restName}
+              onChangeText={setRestName}
+              placeholder="Tên nhà hàng *"
+              placeholderTextColor={COLORS.textLight}
+            />
+            <Pressable style={styles.mapPickerBtn} onPress={() => setRestMapModal(true)}>
+              <Ionicons
+                name={restMapAddr ? 'checkmark-circle' : 'map-outline'}
+                size={18}
+                color={restMapAddr ? COLORS.success : COLORS.primary}
+              />
+              <Text style={styles.mapPickerText} numberOfLines={2}>
+                {restMapAddr
+                  ? restMapAddr.formattedAddress
+                  : 'Chọn vị trí quán trên Google Maps *'}
+              </Text>
+            </Pressable>
+            <TextInput
+              style={styles.input}
+              value={restPhone}
+              onChangeText={setRestPhone}
+              keyboardType="phone-pad"
+              placeholder="Số điện thoại quán (tuỳ chọn)"
+              placeholderTextColor={COLORS.textLight}
+            />
+            <TextInput
+              style={styles.input}
+              value={restFee}
+              onChangeText={setRestFee}
+              keyboardType="number-pad"
+              placeholder="Phí giao hàng VNĐ (vd: 15000)"
+              placeholderTextColor={COLORS.textLight}
+            />
+            <View style={styles.modalActions}>
+              <Pressable
+                style={[styles.modalBtn, { backgroundColor: COLORS.bg }]}
+                onPress={() => setRestModalVisible(false)}
+              >
+                <Text style={{ color: COLORS.textMuted, fontWeight: '700' }}>Huỷ</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.modalBtn, { backgroundColor: COLORS.primary }]}
+                onPress={handleSaveRestaurant}
+                disabled={savingRest}
+              >
+                {savingRest ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <Text style={{ color: '#fff', fontWeight: '800' }}>Lưu quán</Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <GoogleMapAddressPickerModal
+        visible={restMapModal}
+        initialValue={restMapAddr}
+        title="Chọn vị trí nhà hàng"
+        showLabel={false}
+        showDetail={false}
+        defaultLabel="Cửa hàng"
+        onClose={() => setRestMapModal(false)}
+        onConfirm={(picked) => {
+          setRestMapAddr(picked);
+          setRestMapModal(false);
+        }}
+      />
     </ScrollView>
   );
 }
@@ -328,4 +514,27 @@ const styles = StyleSheet.create({
   },
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 4 },
   modalBtn: { paddingHorizontal: 18, paddingVertical: 11, borderRadius: 12, minWidth: 90, alignItems: 'center' },
+  createRestBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: COLORS.primary,
+    paddingVertical: 12,
+    borderRadius: 14,
+  },
+  createRestBtnText: { color: '#fff', fontSize: 14, fontWeight: '800' },
+  restActionRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
+  mapLink: { fontSize: 12, fontWeight: '700', color: COLORS.primary },
+  mapPickerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    padding: 12,
+    backgroundColor: COLORS.bg,
+  },
+  mapPickerText: { flex: 1, fontSize: 13, color: COLORS.text, fontWeight: '600' },
 });

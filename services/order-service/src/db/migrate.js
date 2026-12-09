@@ -17,12 +17,24 @@ async function migrate() {
       delivery_fee        BIGINT NOT NULL,
       total               BIGINT NOT NULL,
       delivery_address    TEXT NOT NULL,
+      delivery_lat        DOUBLE PRECISION,
+      delivery_lng        DOUBLE PRECISION,
+      delivery_place_id   VARCHAR(255),
+      restaurant_address  TEXT,
+      restaurant_lat      DOUBLE PRECISION,
+      restaurant_lng      DOUBLE PRECISION,
       phone               VARCHAR(20) NOT NULL,
       note                TEXT,
       cancel_reason       TEXT,
       created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_lat DOUBLE PRECISION;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_lng DOUBLE PRECISION;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_place_id VARCHAR(255);
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS restaurant_address TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS restaurant_lat DOUBLE PRECISION;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS restaurant_lng DOUBLE PRECISION;
     CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_orders_owner ON orders(restaurant_owner_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);

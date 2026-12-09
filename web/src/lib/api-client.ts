@@ -6,6 +6,7 @@ import type {
   DeliveryStatus,
   GoogleAuthResponse,
   HealthResponse,
+  MapAddressInput,
   MenuItem,
   NotificationItem,
   Order,
@@ -18,6 +19,7 @@ import type {
   Restaurant,
   RestaurantStatus,
   User,
+  UserAddress,
   UserRole,
   Wallet,
 } from '@/types/api';
@@ -141,7 +143,7 @@ export const api = {
     password: string;
     fullName: string;
     phone: string;
-    address?: string;
+    address: MapAddressInput;
     role?: 'customer' | 'restaurant_owner' | 'shipper';
   }) =>
     request<OtpSentResponse>('/api/auth/register/send-otp', {
@@ -155,7 +157,7 @@ export const api = {
     password: string;
     fullName: string;
     phone: string;
-    address?: string;
+    address: MapAddressInput;
     role?: 'customer' | 'restaurant_owner' | 'shipper';
     otp: string;
   }) =>
@@ -197,7 +199,7 @@ export const api = {
     registrationToken: string;
     fullName: string;
     phone: string;
-    address?: string;
+    address: MapAddressInput;
     role?: 'customer' | 'restaurant_owner' | 'shipper';
   }) =>
     request<AuthResponse>('/api/auth/google/complete', {
@@ -210,6 +212,20 @@ export const api = {
 
   updateProfile: (payload: { fullName?: string; phone?: string; address?: string }) =>
     request<User>('/api/users/me', { method: 'PUT', body: payload }),
+
+  listAddresses: () => request<UserAddress[]>('/api/users/me/addresses'),
+
+  addAddress: (payload: MapAddressInput) =>
+    request<UserAddress>('/api/users/me/addresses', { method: 'POST', body: payload }),
+
+  updateAddress: (addressId: string, payload: MapAddressInput) =>
+    request<UserAddress>(`/api/users/me/addresses/${addressId}`, { method: 'PUT', body: payload }),
+
+  setDefaultAddress: (addressId: string) =>
+    request<UserAddress>(`/api/users/me/addresses/${addressId}/default`, { method: 'PATCH' }),
+
+  deleteAddress: (addressId: string) =>
+    request<{ addresses: UserAddress[] }>(`/api/users/me/addresses/${addressId}`, { method: 'DELETE' }),
 
   changePassword: (payload: { currentPassword?: string; newPassword: string }) =>
     request<void>('/api/users/me/password', { method: 'PUT', body: payload }),
@@ -242,6 +258,9 @@ export const api = {
     name: string;
     description?: string;
     address: string;
+    latitude?: number | null;
+    longitude?: number | null;
+    placeId?: string | null;
     phone?: string;
     imageUrl?: string;
     cuisines?: string[];
@@ -256,6 +275,9 @@ export const api = {
       name: string;
       description: string;
       address: string;
+      latitude: number | null;
+      longitude: number | null;
+      placeId: string | null;
       phone: string;
       imageUrl: string;
       cuisines: string[];
@@ -308,6 +330,9 @@ export const api = {
     restaurantId: string;
     items: { menuItemId: string; quantity: number }[];
     deliveryAddress: string;
+    deliveryLat?: number | null;
+    deliveryLng?: number | null;
+    deliveryPlaceId?: string | null;
     phone: string;
     note?: string;
     paymentMethod: PaymentMethod;

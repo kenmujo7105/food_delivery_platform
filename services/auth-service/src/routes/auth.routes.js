@@ -10,6 +10,7 @@ const { badRequest, conflict, unauthorized, forbidden, notFound } = require('../
 const { validateRealVnPhone } = require('../lib/phone');
 const { isSmtpConfigured, sendOtpEmail } = require('../lib/mailer');
 const { verifyGoogleIdToken } = require('../lib/google');
+const { mapAddressSchema } = require('../lib/address-schema');
 
 const router = express.Router();
 
@@ -34,7 +35,7 @@ const registerBaseSchema = z.object({
   password: z.string().min(6, 'Mật khẩu tối thiểu 6 ký tự').max(100),
   fullName: z.string().trim().min(2, 'Họ tên tối thiểu 2 ký tự').max(255),
   phone: realPhoneSchema,
-  address: z.string().trim().max(500).optional(),
+  address: mapAddressSchema,
   // Admin không được tự đăng ký
   role: z.enum(['customer', 'restaurant_owner', 'shipper']).default('customer'),
 });
@@ -78,7 +79,7 @@ const googleCompleteSchema = z.object({
   registrationToken: z.string().min(10, 'Thiếu token hoàn tất đăng ký Google'),
   fullName: z.string().trim().min(2, 'Họ tên tối thiểu 2 ký tự').max(255),
   phone: realPhoneSchema,
-  address: z.string().trim().max(500).optional(),
+  address: mapAddressSchema,
   role: z.enum(['customer', 'restaurant_owner', 'shipper']).default('customer'),
 });
 
@@ -107,11 +108,13 @@ function verifyScopedToken(token, expectedPurpose) {
   }
 }
 
-// ───────────── Public Auth Config (Google Client ID, SMTP status) ─────────────
+// ───────────── Public Auth Config (Google Client ID, Google Maps API Key, SMTP status) ─────────────
 router.get('/config', (req, res) => {
   res.json({
     googleClientId: config.googleClientId || null,
     googleEnabled: Boolean(config.googleClientId),
+    googleMapsApiKey: config.googleMapsApiKey || null,
+    googleMapsEnabled: Boolean(config.googleMapsApiKey),
     otpEmailConfigured: isSmtpConfigured(),
   });
 });
@@ -162,18 +165,20 @@ router.post('/register', validate(registerConfirmSchema), async (req, res) => {
   await otps.verifyOtp({ email, purpose: 'register', code: otp, consume: true });
 
   const passwordHash = await bcrypt.hash(password, 10);
-  const user = await users.create({
-    email,
-    passwordHash,
-    fullName,
-    phone,
+  const { row, user } = await users.createWithAddress(
+    {
+      email,
+      passwordHash,
+      fullName,
+      phone,
+      role,
+      authProvider: 'local',
+      emailVerified: true,
+    },
     address,
-    role,
-    authProvider: 'local',
-    emailVerified: true,
-  });
+  );
 
-  res.status(201).json({ accessToken: signToken(user), user: users.toUser(user) });
+  res.status(201).json({ accessToken: signToken(row), user });
 });
 
 // ───────────── Đăng nhập ─────────────
@@ -192,7 +197,7 @@ router.post('/login', validate(loginSchema), async (req, res) => {
     throw unauthorized('Email hoặc mật khẩu không chính xác');
   }
   if (!user.is_active) throw forbidden('Tài khoản đã bị khoá');
-  res.json({ accessToken: signToken(user), user: users.toUser(user) });
+  res.json({ accessToken: signToken(user), user: await users.toUserWithAddresses(user) });
 });
 
 // ───────────── Quên mật khẩu: Bước 1 - Gửi OTP ─────────────
@@ -292,7 +297,7 @@ router.post('/google', validate(googleAuthSchema), async (req, res) => {
       needsRegistration: false,
       isNewUser: false,
       accessToken: signToken(user),
-      user: users.toUser(user),
+      user: await users.toUserWithAddresses(user),
     });
   }
 
@@ -333,23 +338,25 @@ router.post('/google/complete', validate(googleCompleteSchema), async (req, res)
     throw conflict('Số điện thoại đã được đăng ký bởi tài khoản khác');
   }
 
-  const user = await users.create({
-    email: payload.email,
-    passwordHash: null,
-    fullName: fullName || payload.fullName,
-    phone,
+  const { row, user } = await users.createWithAddress(
+    {
+      email: payload.email,
+      passwordHash: null,
+      fullName: fullName || payload.fullName,
+      phone,
+      role,
+      googleId: payload.googleId,
+      avatarUrl: payload.avatarUrl || null,
+      authProvider: 'google',
+      emailVerified: true,
+    },
     address,
-    role,
-    googleId: payload.googleId,
-    avatarUrl: payload.avatarUrl || null,
-    authProvider: 'google',
-    emailVerified: true,
-  });
+  );
 
   res.status(201).json({
     isNewUser: true,
-    accessToken: signToken(user),
-    user: users.toUser(user),
+    accessToken: signToken(row),
+    user,
   });
 });
 

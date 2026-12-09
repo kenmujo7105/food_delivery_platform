@@ -70,7 +70,8 @@ export function RestaurantDetailPage() {
   const visibleGroups =
     activeCategory === 'Tất cả' ? grouped : grouped.filter(([c]) => c === activeCategory);
 
-  const isThisCart = cartRest?.id === restaurant?.id;
+  const isCustomer = user?.role === 'customer';
+  const isThisCart = isCustomer && cartRest?.id === restaurant?.id;
   const subtotal = isThisCart ? selectCartSubtotal(cartItems) : 0;
   const deliveryFee = restaurant?.deliveryFee ?? 0;
   const minOrder = restaurant?.minOrder ?? 0;
@@ -83,7 +84,12 @@ export function RestaurantDetailPage() {
 
   function handleAdd(item: MenuItem) {
     if (!restaurant) return;
-    if (user && user.role !== 'customer') {
+    if (!user) {
+      toast.info('Vui lòng đăng nhập để chọn món và lưu vào giỏ hàng');
+      navigate(`/login?redirect=${encodeURIComponent(`/restaurants/${restaurant.id}`)}`);
+      return;
+    }
+    if (user.role !== 'customer') {
       toast.info('Chỉ tài khoản Khách hàng mới có thể đặt đơn. Hãy dùng nút Đổi vai trò trên thanh trên cùng!');
       return;
     }
@@ -92,9 +98,12 @@ export function RestaurantDetailPage() {
       return;
     }
     const result = addItem(restaurant, item);
-    if (result === 'conflict') {
+    if (result === 'unauthenticated') {
+      toast.info('Vui lòng đăng nhập để chọn món và lưu vào giỏ hàng');
+      navigate(`/login?redirect=${encodeURIComponent(`/restaurants/${restaurant.id}`)}`);
+    } else if (result === 'conflict') {
       setConflictItem(item);
-    } else {
+    } else if (result === 'added') {
       toast.success(`Đã thêm ${item.name} vào giỏ`);
     }
   }
@@ -361,7 +370,25 @@ export function RestaurantDetailPage() {
               )}
             </div>
 
-            {!isThisCart || cartItems.length === 0 ? (
+            {!user ? (
+              <div className="py-8 text-center space-y-3">
+                <p className="text-xs font-semibold text-gray-800">Đăng nhập để chọn món & lưu giỏ hàng</p>
+                <p className="text-[11px] text-gray-500">
+                  Chỉ tài khoản khách hàng đã đăng nhập mới có thể thêm món vào giỏ và đặt đơn.
+                </p>
+                <Button
+                  size="sm"
+                  className="w-full"
+                  onClick={() => navigate(`/login?redirect=${encodeURIComponent(`/restaurants/${restaurant.id}`)}`)}
+                >
+                  Đăng nhập ngay
+                </Button>
+              </div>
+            ) : !isCustomer ? (
+              <div className="py-8 text-center">
+                <p className="text-xs text-gray-500">Chỉ tài khoản Khách hàng mới có thể đặt món.</p>
+              </div>
+            ) : !isThisCart || cartItems.length === 0 ? (
               <div className="py-10 text-center">
                 <p className="text-xs text-gray-500">Chưa có món nào từ {restaurant.name}.</p>
                 <p className="text-[11px] text-gray-400 mt-1">Chọn món ở thực đơn bên trái để bắt đầu.</p>

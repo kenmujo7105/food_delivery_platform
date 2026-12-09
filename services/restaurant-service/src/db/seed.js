@@ -10,6 +10,7 @@ const DATA = [
     name: 'Phở Hà Nội Gia Truyền',
     description: 'Phở bò nấu theo công thức gia truyền, nước dùng hầm xương 12 tiếng.',
     address: '12 Nguyễn Trãi, Q.1, TP.HCM',
+    latitude: 10.7712, longitude: 106.6929,
     phone: '02838000001',
     imageUrl: '/images/restaurants/pho.jpg',
     cuisines: ['Phở', 'Món Việt'],
@@ -27,6 +28,7 @@ const DATA = [
     name: 'Cơm Tấm Sài Gòn',
     description: 'Cơm tấm sườn nướng than hoa chuẩn vị Sài Gòn.',
     address: '45 Võ Văn Tần, Q.3, TP.HCM',
+    latitude: 10.7779, longitude: 106.6904,
     phone: '02838000002',
     imageUrl: '/images/restaurants/com-tam.jpg',
     cuisines: ['Cơm', 'Món Việt'],
@@ -44,6 +46,7 @@ const DATA = [
     name: 'Bánh Mì Cô Ba',
     description: 'Bánh mì giòn rụm, nhân đầy đặn, pate nhà làm.',
     address: '88 Lê Lợi, Q.1, TP.HCM',
+    latitude: 10.7734, longitude: 106.6996,
     phone: '02838000003',
     imageUrl: '/images/restaurants/banh-mi.jpg',
     cuisines: ['Bánh mì', 'Ăn vặt'],
@@ -60,6 +63,7 @@ const DATA = [
     name: 'Sushi Tokyo',
     description: 'Sushi & sashimi tươi mỗi ngày, đầu bếp Nhật Bản.',
     address: '21 Thảo Điền, TP.Thủ Đức, TP.HCM',
+    latitude: 10.8024, longitude: 106.7347,
     phone: '02838000004',
     imageUrl: '/images/restaurants/sushi.jpg',
     cuisines: ['Nhật Bản', 'Sushi'],
@@ -77,6 +81,7 @@ const DATA = [
     name: 'Pizza Napoli',
     description: 'Pizza đế mỏng nướng lò củi kiểu Ý.',
     address: '150 Hai Bà Trưng, Q.1, TP.HCM',
+    latitude: 10.7819, longitude: 106.6995,
     phone: '02838000005',
     imageUrl: '/images/restaurants/pizza.jpg',
     cuisines: ['Pizza', 'Món Âu'],
@@ -93,6 +98,7 @@ const DATA = [
     name: 'Trà Sữa Mây',
     description: 'Trà sữa trân châu nấu mới mỗi giờ, topping phong phú.',
     address: '9 Sư Vạn Hạnh, Q.10, TP.HCM',
+    latitude: 10.7704, longitude: 106.6708,
     phone: '02838000006',
     imageUrl: '/images/restaurants/tra-sua.jpg',
     cuisines: ['Trà sữa', 'Đồ uống'],
@@ -107,7 +113,16 @@ const DATA = [
 ];
 
 async function seed() {
-  if ((await Restaurant.estimatedDocumentCount()) > 0) return;
+  if ((await Restaurant.estimatedDocumentCount()) > 0) {
+    // Backfill toạ độ cho các nhà hàng mẫu đã seed trước đây
+    for (const info of DATA) {
+      await Restaurant.updateOne(
+        { name: info.name, latitude: null },
+        { $set: { latitude: info.latitude, longitude: info.longitude } },
+      );
+    }
+    return;
+  }
   for (const { menu, ...info } of DATA) {
     const restaurant = await Restaurant.create({ ...info, status: 'approved' });
     await MenuItem.insertMany(menu.map((m) => ({ ...m, restaurantId: restaurant._id })));

@@ -13,12 +13,14 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, formatVnd, resolveRestaurantMedia } from '@/constants/foodTheme';
 import { api } from '@/lib/api';
+import { useAuth } from '@/context/AuthContext';
 import { useCart } from '@/context/CartContext';
 import type { MenuItem, Restaurant } from '@/types/api';
 
 export default function RestaurantDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const { user } = useAuth();
   const { restaurant: cartRest, addItem, decrementItem, getQuantity, totalItems, total } = useCart();
 
   const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
@@ -60,6 +62,21 @@ export default function RestaurantDetailScreen() {
 
   const handleAdd = (item: MenuItem) => {
     if (!restaurant) return;
+    if (!user) {
+      Alert.alert(
+        'Yêu cầu đăng nhập',
+        'Vui lòng đăng nhập tài khoản Khách hàng để chọn món và lưu vào giỏ hàng.',
+        [
+          { text: 'Để sau', style: 'cancel' },
+          { text: 'Đăng nhập', onPress: () => router.push('/(auth)/login') },
+        ],
+      );
+      return;
+    }
+    if (user.role !== 'customer') {
+      Alert.alert('Không thể đặt món', 'Chỉ tài khoản Khách hàng mới có thể chọn món vào giỏ hàng.');
+      return;
+    }
     if (!restaurant.isOpen) {
       Alert.alert('Quán tạm đóng', 'Nhà hàng hiện đang tạm đóng cửa.');
       return;
@@ -95,7 +112,7 @@ export default function RestaurantDetailScreen() {
   }
 
   const media = resolveRestaurantMedia(restaurant.imageUrl, restaurant.name);
-  const showingThisCart = cartRest?.id === restaurant.id && totalItems > 0;
+  const showingThisCart = user?.role === 'customer' && cartRest?.id === restaurant.id && totalItems > 0;
 
   return (
     <View style={{ flex: 1, backgroundColor: COLORS.bg }}>

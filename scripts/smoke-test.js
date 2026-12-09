@@ -56,12 +56,18 @@ async function sagaTests({ owner, owner2, customer, admin }) {
   // Khách hàng mới -> ví 0đ, nạp 300.000đ để kết quả kiểm thử luôn xác định
   const email = `saga_${Date.now()}@food.local`;
   const phone = `037${String(Date.now()).slice(-7)}`;
+  const defaultTestAddress = {
+    label: 'Nhà riêng',
+    formattedAddress: '268 Lý Thường Kiệt, Phường 14, Quận 10, TP. Hồ Chí Minh',
+    latitude: 10.7721,
+    longitude: 106.6579,
+  };
   const otpRes = await call('POST', '/api/auth/register/send-otp', {
-    body: { email, password: '123456', fullName: 'Saga Tester', phone },
+    body: { email, password: '123456', fullName: 'Saga Tester', phone, address: defaultTestAddress },
   });
   const buyer = (
     await call('POST', '/api/auth/register', {
-      body: { email, password: '123456', fullName: 'Saga Tester', phone, otp: otpRes.data?.devOtp },
+      body: { email, password: '123456', fullName: 'Saga Tester', phone, address: defaultTestAddress, otp: otpRes.data?.devOtp },
     })
   ).data.accessToken;
   const balance = async () => (await call('GET', '/api/wallets/me', { token: buyer })).data.balance;
@@ -179,18 +185,50 @@ async function main() {
   check('Khách gọi API admin -> 403', (await call('GET', '/api/users', { token: customer })).status === 403);
   const email = `test_${Date.now()}@food.local`;
   const phone = `038${String(Date.now()).slice(-7)}`;
+  const testMapAddress = {
+    label: 'Nhà riêng',
+    formattedAddress: '123 Lê Lợi, Phường Bến Thành, Quận 1, TP. Hồ Chí Minh',
+    latitude: 10.7731,
+    longitude: 106.6983,
+  };
   const fakePhoneRes = await call('POST', '/api/auth/register/send-otp', {
-    body: { email, password: '123456', fullName: 'Test User', phone: '0123456789' },
+    body: { email, password: '123456', fullName: 'Test User', phone: '0123456789', address: testMapAddress },
   });
   check('Chặn SĐT không hợp lệ -> 400', fakePhoneRes.status === 400, fakePhoneRes);
-  const sendOtp = await call('POST', '/api/auth/register/send-otp', {
+  const missingAddrRes = await call('POST', '/api/auth/register/send-otp', {
     body: { email, password: '123456', fullName: 'Test User', phone },
+  });
+  check('Chặn đăng ký thiếu địa chỉ Google Maps -> 400', missingAddrRes.status === 400, missingAddrRes);
+  const sendOtp = await call('POST', '/api/auth/register/send-otp', {
+    body: { email, password: '123456', fullName: 'Test User', phone, address: testMapAddress },
   });
   check('Gửi OTP đăng ký -> 200', sendOtp.status === 200 && !!sendOtp.data?.devOtp, sendOtp);
   const reg = await call('POST', '/api/auth/register', {
-    body: { email, password: '123456', fullName: 'Test User', phone, otp: sendOtp.data?.devOtp },
+    body: { email, password: '123456', fullName: 'Test User', phone, address: testMapAddress, otp: sendOtp.data?.devOtp },
   });
-  check('Xác nhận OTP & đăng ký tài khoản mới', reg.status === 201 && reg.data.user.role === 'customer', reg);
+  check('Xác nhận OTP & đăng ký tài khoản mới', reg.status === 201 && reg.data.user.role === 'customer' && reg.data.user.addresses?.length === 1, reg);
+
+  // Kiểm thử sổ địa chỉ Google Maps (tối thiểu 1 địa chỉ)
+  const customerAddrs = await call('GET', '/api/users/me/addresses', { token: customer });
+  check('GET /users/me/addresses trả về >= 1 địa chỉ', customerAddrs.status === 200 && customerAddrs.data.length >= 1, customerAddrs);
+  const addedAddr = await call('POST', '/api/users/me/addresses', {
+    token: customer,
+    body: {
+      label: 'Công ty',
+      formattedAddress: '45 Nguyễn Huệ, Quận 1, TP. Hồ Chí Minh',
+      latitude: 10.7745,
+      longitude: 106.7037,
+    },
+  });
+  check('Thêm địa chỉ thứ 2 -> 201', addedAddr.status === 201 && !!addedAddr.data?.id, addedAddr);
+  if (addedAddr.data?.id) {
+    const delRes = await call('DELETE', `/api/users/me/addresses/${addedAddr.data.id}`, { token: customer });
+    check('Xoá địa chỉ thứ 2 -> 200', delRes.status === 200, delRes);
+  }
+  if (customerAddrs.data?.length === 1) {
+    const delLast = await call('DELETE', `/api/users/me/addresses/${customerAddrs.data[0].id}`, { token: customer });
+    check('Chặn xoá địa chỉ cuối cùng -> 400', delLast.status === 400, delLast);
+  }
   const forgotRes = await call('POST', '/api/auth/forgot-password', { body: { email } });
   check('Quên mật khẩu gửi OTP -> 200', forgotRes.status === 200 && !!forgotRes.data?.devOtp, forgotRes);
   const resetRes = await call('POST', '/api/auth/reset-password', {

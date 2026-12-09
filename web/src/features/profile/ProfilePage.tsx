@@ -1,29 +1,54 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { CheckCircle2, KeyRound, Save, User as UserIcon } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  CheckCircle2,
+  Edit2,
+  ExternalLink,
+  KeyRound,
+  MapPin,
+  Plus,
+  Save,
+  Star,
+  Trash2,
+  User as UserIcon,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { RoleBadge } from '@/components/common/StatusBadge';
-import { Button, Card, Input, PasswordInput } from '@/components/ui/primitives';
+import { GoogleMapAddressPicker } from '@/components/maps/GoogleMapAddressPicker';
+import { Button, Card, Input, Modal, PasswordInput } from '@/components/ui/primitives';
 import { api } from '@/lib/api-client';
-import { formatDateTime } from '@/lib/format';
+import { cn, formatDateTime } from '@/lib/format';
+import { buildGoogleMapsPlaceUrl } from '@/lib/google-maps';
 import { validateRealVnPhone } from '@/lib/phone';
 import { useAuthStore } from '@/stores/auth.store';
+import type { MapAddressInput, UserAddress } from '@/types/api';
 
 export function ProfilePage() {
   const storeUser = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
+  const qc = useQueryClient();
 
   const { data: me } = useQuery({
     queryKey: ['me'],
     queryFn: api.me,
   });
 
+  const { data: addresses = [], isLoading: loadingAddresses } = useQuery({
+    queryKey: ['my-addresses'],
+    queryFn: api.listAddresses,
+  });
+
   const activeUser = me || storeUser;
 
   const [fullName, setFullName] = useState(activeUser?.fullName || '');
   const [phone, setPhone] = useState(activeUser?.phone || '');
-  const [address, setAddress] = useState(activeUser?.address || '');
+
+  // Address modal state
+  const [addressModalOpen, setAddressModalOpen] = useState(false);
+  const [editingAddress, setEditingAddress] = useState<UserAddress | null>(null);
+  const [draftAddress, setDraftAddress] = useState<MapAddressInput | null>(null);
+  const [draftSetDefault, setDraftSetDefault] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -34,7 +59,6 @@ export function ProfilePage() {
       setUser(me);
       setFullName(me.fullName || '');
       setPhone(me.phone || '');
-      setAddress(me.address || '');
     }
   }, [me, setUser]);
 
@@ -46,15 +70,63 @@ export function ProfilePage() {
       return api.updateProfile({
         fullName: fullName.trim() || undefined,
         phone: check?.valid ? check.normalized : undefined,
-        address: address.trim() || undefined,
       });
     },
     onSuccess: (updated) => {
       setUser(updated);
+      qc.setQueryData(['me'], updated);
       if (updated.phone) setPhone(updated.phone);
       toast.success('Đã cập nhật thông tin cá nhân');
     },
     onError: (err: any) => toast.error(err?.message || 'Không thể cập nhật hồ sơ'),
+  });
+
+  const saveAddressMutation = useMutation({
+    mutationFn: () => {
+      if (!draftAddress) throw new Error('Vui lòng chọn vị trí trên Google Maps');
+      const payload: MapAddressInput = {
+        ...draftAddress,
+        isDefault: editingAddress ? draftSetDefault || editingAddress.isDefault : draftSetDefault,
+      };
+      return editingAddress
+        ? api.updateAddress(editingAddress.id, payload)
+        : api.addAddress(payload);
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['my-addresses'] }),
+        qc.invalidateQueries({ queryKey: ['me'] }),
+      ]);
+      setAddressModalOpen(false);
+      setEditingAddress(null);
+      setDraftAddress(null);
+      toast.success(editingAddress ? 'Đã cập nhật địa chỉ Google Maps' : 'Đã thêm địa chỉ mới');
+    },
+    onError: (err: any) => toast.error(err?.message || 'Không thể lưu địa chỉ'),
+  });
+
+  const setDefaultMutation = useMutation({
+    mutationFn: (addressId: string) => api.setDefaultAddress(addressId),
+    onSuccess: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['my-addresses'] }),
+        qc.invalidateQueries({ queryKey: ['me'] }),
+      ]);
+      toast.success('Đã đổi địa chỉ mặc định');
+    },
+    onError: (err: any) => toast.error(err?.message || 'Không thể đổi địa chỉ mặc định'),
+  });
+
+  const deleteAddressMutation = useMutation({
+    mutationFn: (addressId: string) => api.deleteAddress(addressId),
+    onSuccess: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['my-addresses'] }),
+        qc.invalidateQueries({ queryKey: ['me'] }),
+      ]);
+      toast.success('Đã xoá địa chỉ');
+    },
+    onError: (err: any) => toast.error(err?.message || 'Không thể xoá địa chỉ'),
   });
 
   const updatePassword = useMutation({
@@ -75,6 +147,28 @@ export function ProfilePage() {
     onError: (err: any) => toast.error(err?.message || 'Không thể cập nhật mật khẩu'),
   });
 
+  function openAddAddress() {
+    setEditingAddress(null);
+    setDraftAddress(null);
+    setDraftSetDefault(addresses.length === 0);
+    setAddressModalOpen(true);
+  }
+
+  function openEditAddress(addr: UserAddress) {
+    setEditingAddress(addr);
+    setDraftAddress({
+      label: addr.label,
+      formattedAddress: addr.formattedAddress,
+      detail: addr.detail || null,
+      latitude: addr.latitude,
+      longitude: addr.longitude,
+      placeId: addr.placeId || null,
+      isDefault: addr.isDefault,
+    });
+    setDraftSetDefault(addr.isDefault);
+    setAddressModalOpen(true);
+  }
+
   function onSaveProfile(e: React.FormEvent) {
     e.preventDefault();
     if (phone.trim()) {
@@ -85,6 +179,15 @@ export function ProfilePage() {
       }
     }
     updateProfile.mutate();
+  }
+
+  function onSaveAddress(e: React.FormEvent) {
+    e.preventDefault();
+    if (!draftAddress) {
+      toast.error('Vui lòng chọn một vị trí trên Google Maps trước khi lưu');
+      return;
+    }
+    saveAddressMutation.mutate();
   }
 
   function onChangePassword(e: React.FormEvent) {
@@ -106,7 +209,9 @@ export function ProfilePage() {
     <div className="max-w-3xl mx-auto space-y-6">
       <div>
         <h1 className="text-2xl font-extrabold text-gray-900">Hồ sơ tài khoản</h1>
-        <p className="text-xs text-gray-500 mt-1">Quản lý thông tin liên hệ mặc định và bảo mật tài khoản.</p>
+        <p className="text-xs text-gray-500 mt-1">
+          Quản lý thông tin liên hệ, sổ địa chỉ Google Maps và bảo mật tài khoản.
+        </p>
       </div>
 
       {/* Summary card */}
@@ -176,12 +281,6 @@ export function ProfilePage() {
               )}
             </div>
           </div>
-          <Input
-            label="Địa chỉ giao hàng mặc định"
-            value={address}
-            onChange={(e) => setAddress(e.target.value)}
-            placeholder="Số nhà, tên đường, quận/huyện..."
-          />
           <div className="flex justify-end">
             <Button type="submit" loading={updateProfile.isPending}>
               <Save className="h-4 w-4" />
@@ -189,6 +288,106 @@ export function ProfilePage() {
             </Button>
           </div>
         </form>
+      </Card>
+
+      {/* Saved Google Maps Addresses */}
+      <Card className="p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
+              <MapPin className="h-4 w-4 text-[#EE4D2D]" />
+              Sổ địa chỉ (Google Maps)
+            </h3>
+            <p className="text-[11px] text-gray-500 mt-0.5">
+              Mỗi tài khoản phải giữ tối thiểu 1 địa chỉ. Bạn có thể thêm nhiều địa chỉ và đổi vị trí bất cứ lúc nào.
+            </p>
+          </div>
+          <Button size="sm" onClick={openAddAddress}>
+            <Plus className="h-4 w-4" />
+            Thêm địa chỉ mới
+          </Button>
+        </div>
+
+        {loadingAddresses ? (
+          <p className="text-xs text-gray-500 py-4">Đang tải danh sách địa chỉ...</p>
+        ) : addresses.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-gray-300 p-5 text-center space-y-2">
+            <p className="text-xs text-gray-600">Chưa có địa chỉ nào được lưu.</p>
+            <Button size="sm" onClick={openAddAddress}>
+              Chọn địa chỉ trên Google Maps
+            </Button>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {addresses.map((addr) => {
+              const isOnlyAddress = addresses.length <= 1;
+              return (
+                <div
+                  key={addr.id}
+                  className={cn(
+                    'rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3 transition',
+                    addr.isDefault ? 'border-[#EE4D2D]/50 bg-[#FFF1EE]/40' : 'border-gray-200 bg-white',
+                  )}
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-extrabold text-gray-900">{addr.label}</span>
+                      {addr.isDefault && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EE4D2D] text-white text-[10px] font-bold">
+                          <Star className="h-2.5 w-2.5 fill-white" /> Mặc định
+                        </span>
+                      )}
+                      <a
+                        href={buildGoogleMapsPlaceUrl({
+                          lat: addr.latitude,
+                          lng: addr.longitude,
+                          address: addr.formattedAddress,
+                        })}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[11px] font-semibold text-[#EE4D2D] hover:underline inline-flex items-center gap-1"
+                      >
+                        Google Maps <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                    <p className="text-xs text-gray-800 leading-relaxed">{addr.formattedAddress}</p>
+                    {addr.detail && <p className="text-[11px] text-gray-500">Chi tiết: {addr.detail}</p>}
+                    <p className="text-[10px] font-mono text-gray-400">
+                      Toạ độ: {addr.latitude.toFixed(5)}, {addr.longitude.toFixed(5)}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                    {!addr.isDefault && (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        loading={setDefaultMutation.isPending}
+                        onClick={() => setDefaultMutation.mutate(addr.id)}
+                      >
+                        Đặt mặc định
+                      </Button>
+                    )}
+                    <Button size="xs" variant="outline" onClick={() => openEditAddress(addr)}>
+                      <Edit2 className="h-3 w-3" />
+                      Đổi / Sửa
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={isOnlyAddress || deleteAddressMutation.isPending}
+                      title={isOnlyAddress ? 'Phải giữ lại ít nhất 1 địa chỉ' : 'Xoá địa chỉ'}
+                      className="text-red-600 hover:bg-red-50 hover:border-red-200 disabled:opacity-40"
+                      onClick={() => deleteAddressMutation.mutate(addr.id)}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </Card>
 
       {/* Change / Create Password */}
@@ -241,6 +440,46 @@ export function ProfilePage() {
           </div>
         </form>
       </Card>
+
+      {/* Add / Edit Address Modal */}
+      <Modal
+        open={addressModalOpen}
+        onClose={() => setAddressModalOpen(false)}
+        title={editingAddress ? 'Đổi / Chỉnh sửa địa chỉ trên Google Maps' : 'Thêm địa chỉ mới từ Google Maps'}
+        description="Tìm kiếm địa chỉ hoặc kéo ghim trên bản đồ Google Maps để định vị chính xác."
+        size="lg"
+      >
+        <form onSubmit={onSaveAddress} className="space-y-4">
+          <GoogleMapAddressPicker
+            value={draftAddress}
+            onChange={setDraftAddress}
+            title="Chọn vị trí trên Google Maps"
+            required
+          />
+
+          {(!editingAddress || !editingAddress.isDefault) && (
+            <label className="flex items-center gap-2 text-xs text-gray-700 font-medium cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={draftSetDefault}
+                onChange={(e) => setDraftSetDefault(e.target.checked)}
+                className="rounded border-gray-300 text-[#EE4D2D] focus:ring-[#EE4D2D]"
+              />
+              Đặt làm địa chỉ mặc định
+            </label>
+          )}
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
+            <Button type="button" variant="outline" onClick={() => setAddressModalOpen(false)}>
+              Huỷ
+            </Button>
+            <Button type="submit" loading={saveAddressMutation.isPending} disabled={!draftAddress}>
+              <Save className="h-4 w-4" />
+              {editingAddress ? 'Lưu địa chỉ mới' : 'Thêm vào sổ địa chỉ'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

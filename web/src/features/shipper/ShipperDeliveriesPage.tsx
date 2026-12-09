@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Eye,
   MapPin,
+  Navigation,
   Package,
   Phone,
   Radio,
@@ -18,6 +19,7 @@ import { DeliveryStatusBadge, OrderStatusBadge } from '@/components/common/Statu
 import { Button, Card, EmptyState, ErrorState, Modal, Skeleton } from '@/components/ui/primitives';
 import { api } from '@/lib/api-client';
 import { cn, formatDateTime, formatVnd, shortId } from '@/lib/format';
+import { buildGoogleMapsDirectionsUrl, buildGoogleMapsPlaceUrl } from '@/lib/google-maps';
 import { useAuthStore } from '@/stores/auth.store';
 import type { Delivery, DeliveryStatus } from '@/types/api';
 
@@ -225,24 +227,63 @@ export function ShipperDeliveriesPage() {
                   </div>
 
                   <div className="space-y-2 text-xs bg-gray-50 rounded-xl p-3">
-                    <div className="flex items-start gap-2">
-                      <Store className="h-4 w-4 text-[#EE4D2D] shrink-0 mt-0.5" />
-                      <div>
-                        <p className="font-bold text-gray-900">{d.restaurant_name || 'Nhà hàng'}</p>
-                        {d.restaurant_address && <p className="text-gray-500">{d.restaurant_address}</p>}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <Store className="h-4 w-4 text-[#EE4D2D] shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <p className="font-bold text-gray-900">{d.restaurant_name || 'Nhà hàng'}</p>
+                          {d.restaurant_address && <p className="text-gray-500">{d.restaurant_address}</p>}
+                        </div>
                       </div>
+                      {(d.restaurant_address || (d.restaurant_lat != null && d.restaurant_lng != null)) && (
+                        <a
+                          href={buildGoogleMapsPlaceUrl({
+                            lat: d.restaurant_lat,
+                            lng: d.restaurant_lng,
+                            address: d.restaurant_address || d.restaurant_name,
+                          })}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-gray-200 text-[11px] font-semibold text-gray-700 hover:border-[#EE4D2D] hover:text-[#EE4D2D] transition"
+                        >
+                          <MapPin className="h-3 w-3" /> Quán
+                        </a>
+                      )}
                     </div>
-                    <div className="flex items-start gap-2 pt-2 border-t border-gray-200/70">
-                      <MapPin className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
-                      <div>
-                        <p className="font-bold text-gray-900">Giao tới khách hàng</p>
-                        <p className="text-gray-600">{d.customer_address || '—'}</p>
-                        {d.customer_phone && (
-                          <p className="text-gray-500 flex items-center gap-1 mt-0.5">
-                            <Phone className="h-3 w-3" /> {d.customer_phone}
-                          </p>
-                        )}
+                    <div className="flex items-start justify-between gap-2 pt-2 border-t border-gray-200/70">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <MapPin className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <p className="font-bold text-gray-900">Giao tới khách hàng</p>
+                          <p className="text-gray-600">{d.customer_address || '—'}</p>
+                          {d.customer_phone && (
+                            <p className="text-gray-500 flex items-center gap-1 mt-0.5">
+                              <Phone className="h-3 w-3" /> {d.customer_phone}
+                            </p>
+                          )}
+                        </div>
                       </div>
+                      {(d.customer_address || (d.customer_lat != null && d.customer_lng != null)) && (
+                        <a
+                          href={buildGoogleMapsDirectionsUrl({
+                            originLat: d.status === 'delivering' ? d.restaurant_lat : undefined,
+                            originLng: d.status === 'delivering' ? d.restaurant_lng : undefined,
+                            originAddress: d.status === 'delivering' ? d.restaurant_address : undefined,
+                            destLat: d.status === 'picking_up' ? d.restaurant_lat : d.customer_lat,
+                            destLng: d.status === 'picking_up' ? d.restaurant_lng : d.customer_lng,
+                            destAddress:
+                              d.status === 'picking_up'
+                                ? d.restaurant_address || d.restaurant_name
+                                : d.customer_address,
+                          })}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700 transition"
+                        >
+                          <Navigation className="h-3 w-3" />
+                          {d.status === 'picking_up' ? 'Đường tới quán' : 'Chỉ đường'}
+                        </a>
+                      )}
                     </div>
                   </div>
                 </div>

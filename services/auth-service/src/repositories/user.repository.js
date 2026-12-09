@@ -1,12 +1,19 @@
 const db = require('../db');
+const addressRepo = require('./address.repository');
 
-const toUser = (row) =>
-  row && {
+const toUser = (row, addresses = null) => {
+  if (!row) return null;
+  const normalizedAddresses = Array.isArray(addresses) ? addresses : undefined;
+  const defaultAddress = normalizedAddresses
+    ? normalizedAddresses.find((a) => a.isDefault) || normalizedAddresses[0] || null
+    : undefined;
+  return {
     id: row.id,
     email: row.email,
     fullName: row.full_name,
     phone: row.phone,
-    address: row.address,
+    address: defaultAddress ? defaultAddress.formattedAddress : row.address,
+    ...(normalizedAddresses !== undefined ? { addresses: normalizedAddresses, defaultAddress } : {}),
     role: row.role,
     avatarUrl: row.avatar_url || null,
     authProvider: row.auth_provider || 'local',
@@ -16,6 +23,13 @@ const toUser = (row) =>
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+};
+
+async function toUserWithAddresses(row, conn = db) {
+  if (!row) return null;
+  const addresses = await addressRepo.listByUserId(row.id, conn);
+  return toUser(row, addresses);
+}
 
 async function findByEmail(email) {
   const { rows } = await db.query('SELECT * FROM users WHERE email = $1', [email.toLowerCase()]);
@@ -39,19 +53,22 @@ async function findById(id) {
   return rows[0];
 }
 
-async function create({
-  email,
-  passwordHash = null,
-  fullName,
-  phone,
-  address,
-  role,
-  googleId = null,
-  avatarUrl = null,
-  authProvider = 'local',
-  emailVerified = false,
-}) {
-  const { rows } = await db.query(
+async function create(
+  {
+    email,
+    passwordHash = null,
+    fullName,
+    phone,
+    address,
+    role,
+    googleId = null,
+    avatarUrl = null,
+    authProvider = 'local',
+    emailVerified = false,
+  },
+  conn = db,
+) {
+  const { rows } = await conn.query(
     `INSERT INTO users (
        email, password_hash, full_name, phone, address, role,
        google_id, avatar_url, auth_provider, email_verified
@@ -62,7 +79,7 @@ async function create({
       passwordHash,
       fullName,
       phone || null,
-      address || null,
+      typeof address === 'string' ? address : address?.formattedAddress || null,
       role,
       googleId,
       avatarUrl,
@@ -71,6 +88,19 @@ async function create({
     ],
   );
   return rows[0];
+}
+
+async function createWithAddress(userData, initialAddress) {
+  return db.withTransaction(async (client) => {
+    const userRow = await create(
+      { ...userData, address: initialAddress.formattedAddress },
+      client,
+    );
+    const createdAddr = await addressRepo.insertWithClient(client, userRow.id, initialAddress, {
+      forceDefault: true,
+    });
+    return { row: userRow, user: toUser(userRow, [createdAddr]) };
+  });
 }
 
 async function linkGoogleAccount(id, { googleId, avatarUrl }) {
@@ -129,16 +159,24 @@ async function list({ role, search, page, limit }) {
     `SELECT * FROM users ${where} ORDER BY created_at DESC LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params,
   );
-  return { items: rows.map(toUser), total: countRows[0].total, page, limit };
+  const addrMap = await addressRepo.listByUserIds(rows.map((r) => r.id));
+  return {
+    items: rows.map((r) => toUser(r, addrMap.get(r.id) || [])),
+    total: countRows[0].total,
+    page,
+    limit,
+  };
 }
 
 module.exports = {
   toUser,
+  toUserWithAddresses,
   findByEmail,
   findByPhone,
   findByGoogleId,
   findById,
   create,
+  createWithAddress,
   linkGoogleAccount,
   updateProfile,
   updatePassword,

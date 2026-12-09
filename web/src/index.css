@@ -47,3 +47,11 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #9ca3af;
 }
+
+/* Đảm bảo dropdown Google Places Autocomplete hiển thị trên Modal */
+.pac-container {
+  z-index: 9999 !important;
+  border-radius: 12px;
+  margin-top: 4px;
+  font-family: var(--font-sans);
+}

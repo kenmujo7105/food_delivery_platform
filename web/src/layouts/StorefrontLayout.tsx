@@ -115,7 +115,7 @@ export function StorefrontLayout() {
           <div className="flex items-center gap-2">
             <DemoRoleSwitcher />
 
-            {(!user || user.role === 'customer') && (
+            {user?.role === 'customer' && (
               <button
                 type="button"
                 onClick={() => setDrawerOpen(true)}

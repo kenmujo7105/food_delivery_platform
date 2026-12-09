@@ -1,14 +1,27 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Banknote, CheckCircle2, MapPin, PlusCircle, ShieldCheck, Wallet } from 'lucide-react';
+import {
+  ArrowLeft,
+  Banknote,
+  CheckCircle2,
+  ExternalLink,
+  MapPin,
+  Plus,
+  PlusCircle,
+  ShieldCheck,
+  Star,
+  Wallet,
+} from 'lucide-react';
 import { toast } from 'sonner';
-import { Button, Card, EmptyState, Input, Textarea } from '@/components/ui/primitives';
+import { GoogleMapAddressPicker } from '@/components/maps/GoogleMapAddressPicker';
+import { Button, Card, EmptyState, Input, Modal, Textarea } from '@/components/ui/primitives';
 import { api } from '@/lib/api-client';
 import { cn, formatVnd } from '@/lib/format';
+import { buildGoogleMapsPlaceUrl } from '@/lib/google-maps';
 import { useAuthStore } from '@/stores/auth.store';
 import { selectCartSubtotal, useCartStore } from '@/stores/cart.store';
-import type { PaymentMethod } from '@/types/api';
+import type { MapAddressInput, PaymentMethod, UserAddress } from '@/types/api';
 
 export function CheckoutPage() {
   const user = useAuthStore((s) => s.user);
@@ -16,14 +29,25 @@ export function CheckoutPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
 
-  const [deliveryAddress, setDeliveryAddress] = useState(user?.address || '');
+  const [selectedAddress, setSelectedAddress] = useState<MapAddressInput | null>(null);
+  const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
   const [phone, setPhone] = useState(user?.phone || '');
   const [note, setNote] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('wallet');
 
+  const [mapModalOpen, setMapModalOpen] = useState(false);
+  const [draftMapAddress, setDraftMapAddress] = useState<MapAddressInput | null>(null);
+  const [saveToBook, setSaveToBook] = useState(true);
+
   const { data: me } = useQuery({
     queryKey: ['me'],
     queryFn: api.me,
+    enabled: !!user,
+  });
+
+  const { data: savedAddresses = [] } = useQuery({
+    queryKey: ['my-addresses'],
+    queryFn: api.listAddresses,
     enabled: !!user,
   });
 
@@ -34,11 +58,29 @@ export function CheckoutPage() {
   });
 
   useEffect(() => {
-    if (me) {
-      if (!deliveryAddress && me.address) setDeliveryAddress(me.address);
-      if (!phone && me.phone) setPhone(me.phone);
+    if (me && !phone && me.phone) {
+      setPhone(me.phone);
     }
   }, [me]);
+
+  useEffect(() => {
+    if (!selectedAddress && savedAddresses.length > 0) {
+      const def = savedAddresses.find((a) => a.isDefault) || savedAddresses[0];
+      selectSavedAddress(def);
+    }
+  }, [savedAddresses, selectedAddress]);
+
+  function selectSavedAddress(addr: UserAddress) {
+    setSelectedAddressId(addr.id);
+    setSelectedAddress({
+      label: addr.label,
+      formattedAddress: addr.formattedAddress,
+      detail: addr.detail || null,
+      latitude: addr.latitude,
+      longitude: addr.longitude,
+      placeId: addr.placeId || null,
+    });
+  }
 
   const subtotal = selectCartSubtotal(items);
   const deliveryFee = restaurant?.deliveryFee ?? 0;
@@ -56,16 +98,37 @@ export function CheckoutPage() {
     onError: (err: any) => toast.error(err?.message || 'Nạp ví thất bại'),
   });
 
+  const addAddressMutation = useMutation({
+    mutationFn: (payload: MapAddressInput) => api.addAddress(payload),
+    onSuccess: async (created) => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['my-addresses'] }),
+        qc.invalidateQueries({ queryKey: ['me'] }),
+      ]);
+      selectSavedAddress(created);
+      setMapModalOpen(false);
+      toast.success('Đã lưu địa chỉ mới vào sổ địa chỉ');
+    },
+    onError: (err: any) => toast.error(err?.message || 'Không thể lưu địa chỉ'),
+  });
+
   const createOrder = useMutation({
-    mutationFn: () =>
-      api.createOrder({
+    mutationFn: () => {
+      const fullAddress = selectedAddress!.detail
+        ? `${selectedAddress!.detail}, ${selectedAddress!.formattedAddress}`
+        : selectedAddress!.formattedAddress;
+      return api.createOrder({
         restaurantId: restaurant!.id,
         items: items.map((i) => ({ menuItemId: i.menuItem.id, quantity: i.quantity })),
-        deliveryAddress: deliveryAddress.trim(),
+        deliveryAddress: fullAddress.trim(),
+        deliveryLat: selectedAddress!.latitude,
+        deliveryLng: selectedAddress!.longitude,
+        deliveryPlaceId: selectedAddress!.placeId || null,
         phone: phone.trim(),
         note: note.trim() || undefined,
         paymentMethod,
-      }),
+      });
+    },
     onSuccess: (order) => {
       clearCart();
       qc.invalidateQueries({ queryKey: ['my-orders'] });
@@ -78,11 +141,26 @@ export function CheckoutPage() {
     },
   });
 
+  function handleConfirmMapAddress(e: React.FormEvent) {
+    e.preventDefault();
+    if (!draftMapAddress) {
+      toast.error('Vui lòng chọn một vị trí trên Google Maps');
+      return;
+    }
+    if (saveToBook) {
+      addAddressMutation.mutate(draftMapAddress);
+    } else {
+      setSelectedAddressId(null);
+      setSelectedAddress(draftMapAddress);
+      setMapModalOpen(false);
+    }
+  }
+
   function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!restaurant || items.length === 0) return;
-    if (deliveryAddress.trim().length < 5) {
-      toast.error('Địa chỉ giao hàng tối thiểu 5 ký tự');
+    if (!selectedAddress || selectedAddress.formattedAddress.trim().length < 5) {
+      toast.error('Vui lòng chọn địa chỉ giao hàng trên Google Maps');
       return;
     }
     if (!/^[0-9+]{9,15}$/.test(phone.trim())) {
@@ -131,17 +209,99 @@ export function CheckoutPage() {
         {/* Left: Delivery & Payment */}
         <div className="lg:col-span-7 space-y-5">
           <Card className="p-6 space-y-4">
-            <h2 className="text-sm font-bold text-gray-900 flex items-center gap-2">
-              <MapPin className="h-4 w-4 text-[#EE4D2D]" />
-              Thông tin giao hàng
-            </h2>
-            <Input
-              label="Địa chỉ nhận hàng *"
-              value={deliveryAddress}
-              onChange={(e) => setDeliveryAddress(e.target.value)}
-              placeholder="VD: 123 Lê Lợi, Q.1, TP.HCM"
-              required
-            />
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-gray-900 flex items-center gap-2">
+                <MapPin className="h-4 w-4 text-[#EE4D2D]" />
+                Địa chỉ giao hàng (Google Maps)
+              </h2>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  setDraftMapAddress(selectedAddress);
+                  setSaveToBook(true);
+                  setMapModalOpen(true);
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Chọn vị trí khác
+              </Button>
+            </div>
+
+            {savedAddresses.length > 0 && (
+              <div className="space-y-2">
+                {savedAddresses.map((addr) => {
+                  const active = selectedAddressId === addr.id;
+                  return (
+                    <button
+                      key={addr.id}
+                      type="button"
+                      onClick={() => selectSavedAddress(addr)}
+                      className={cn(
+                        'w-full text-left p-3.5 rounded-xl border transition flex items-start justify-between gap-3',
+                        active
+                          ? 'border-[#EE4D2D] bg-[#FFF1EE]/60 ring-2 ring-[#EE4D2D]/15'
+                          : 'border-gray-200 bg-white hover:border-gray-300',
+                      )}
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-extrabold text-gray-900">{addr.label}</span>
+                          {addr.isDefault && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#EE4D2D]/10 text-[#EE4D2D] text-[10px] font-bold">
+                              <Star className="h-2.5 w-2.5 fill-[#EE4D2D]" /> Mặc định
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-gray-700 leading-relaxed">{addr.formattedAddress}</p>
+                        {addr.detail && <p className="text-[11px] text-gray-500">Chi tiết: {addr.detail}</p>}
+                      </div>
+                      {active && <CheckCircle2 className="h-4 w-4 text-[#EE4D2D] shrink-0 mt-0.5" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {selectedAddress && !selectedAddressId && (
+              <div className="rounded-xl bg-emerald-50/80 border border-emerald-200 p-3.5 text-xs space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-emerald-800">Vị trí chọn tạm trên Google Maps</span>
+                  <a
+                    href={buildGoogleMapsPlaceUrl({
+                      lat: selectedAddress.latitude,
+                      lng: selectedAddress.longitude,
+                      address: selectedAddress.formattedAddress,
+                    })}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[11px] font-semibold text-emerald-700 hover:underline inline-flex items-center gap-1"
+                  >
+                    Xem bản đồ <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+                <p className="text-emerald-900">{selectedAddress.formattedAddress}</p>
+                {selectedAddress.detail && <p className="text-emerald-700">Chi tiết: {selectedAddress.detail}</p>}
+              </div>
+            )}
+
+            {!selectedAddress && (
+              <div className="rounded-xl border border-dashed border-amber-300 bg-amber-50 p-4 text-xs text-amber-800 flex items-center justify-between gap-3">
+                <span>Chưa có địa chỉ giao hàng. Vui lòng chọn vị trí trên Google Maps.</span>
+                <Button
+                  type="button"
+                  size="xs"
+                  onClick={() => {
+                    setDraftMapAddress(null);
+                    setMapModalOpen(true);
+                  }}
+                >
+                  Mở Google Maps
+                </Button>
+              </div>
+            )}
+
             <Input
               label="Số điện thoại người nhận *"
               value={phone}
@@ -268,7 +428,7 @@ export function CheckoutPage() {
             </div>
           </div>
 
-          <Button type="submit" size="lg" className="w-full" loading={createOrder.isPending}>
+          <Button type="submit" size="lg" className="w-full" loading={createOrder.isPending} disabled={!selectedAddress}>
             Đặt hàng · {formatVnd(total)}
           </Button>
           <p className="text-[11px] text-gray-400 text-center">
@@ -276,6 +436,41 @@ export function CheckoutPage() {
           </p>
         </Card>
       </form>
+
+      {/* Google Maps Picker Modal */}
+      <Modal
+        open={mapModalOpen}
+        onClose={() => setMapModalOpen(false)}
+        title="Chọn địa chỉ giao hàng trên Google Maps"
+        description="Tìm kiếm hoặc chạm vào bản đồ để ghim địa điểm nhận món."
+        size="lg"
+      >
+        <form onSubmit={handleConfirmMapAddress} className="space-y-4">
+          <GoogleMapAddressPicker
+            value={draftMapAddress}
+            onChange={setDraftMapAddress}
+            title="Vị trí nhận hàng trên Google Maps"
+            required
+          />
+          <label className="flex items-center gap-2 text-xs text-gray-700 font-medium cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={saveToBook}
+              onChange={(e) => setSaveToBook(e.target.checked)}
+              className="rounded border-gray-300 text-[#EE4D2D] focus:ring-[#EE4D2D]"
+            />
+            Lưu địa chỉ này vào Sổ địa chỉ của tôi
+          </label>
+          <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
+            <Button type="button" variant="outline" onClick={() => setMapModalOpen(false)}>
+              Huỷ
+            </Button>
+            <Button type="submit" loading={addAddressMutation.isPending} disabled={!draftMapAddress}>
+              Xác nhận địa chỉ này
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

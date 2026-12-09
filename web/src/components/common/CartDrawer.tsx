@@ -10,6 +10,10 @@ export function CartDrawer() {
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
 
+  if (!user || user.role !== 'customer') {
+    return null;
+  }
+
   const subtotal = selectCartSubtotal(items);
   const deliveryFee = restaurant?.deliveryFee ?? 0;
   const minOrder = restaurant?.minOrder ?? 0;

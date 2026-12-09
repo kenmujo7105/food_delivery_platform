@@ -7,6 +7,7 @@ module.exports = {
   jwtSecret: process.env.JWT_SECRET || 'dev_secret_change_me',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '1d',
   googleClientId: (process.env.GOOGLE_CLIENT_ID || '').trim(),
+  googleMapsApiKey: (process.env.GOOGLE_MAPS_API_KEY || '').trim(),
   otp: {
     ttlSeconds: Number(process.env.OTP_TTL_SECONDS || 300),
     resendCooldownSeconds: Number(process.env.OTP_RESEND_COOLDOWN_SECONDS || 60),

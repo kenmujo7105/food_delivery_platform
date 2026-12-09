@@ -1,14 +1,16 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Edit2, MapPin, Plus, Store, Utensils } from 'lucide-react';
+import { Edit2, ExternalLink, MapPin, Plus, Store, Utensils } from 'lucide-react';
 import { toast } from 'sonner';
 import { RestaurantStatusBadge } from '@/components/common/StatusBadge';
+import { GoogleMapAddressPicker } from '@/components/maps/GoogleMapAddressPicker';
 import { Button, Card, EmptyState, ErrorState, Input, Modal, Skeleton, Switch, Textarea } from '@/components/ui/primitives';
 import { api } from '@/lib/api-client';
 import { formatVnd } from '@/lib/format';
+import { buildGoogleMapsPlaceUrl } from '@/lib/google-maps';
 import { FALLBACK_FOOD_IMAGE, resolveRestaurantMedia } from '@/lib/media';
-import type { Restaurant } from '@/types/api';
+import type { MapAddressInput, Restaurant } from '@/types/api';
 
 interface RestaurantFormState {
   name: string;
@@ -39,6 +41,7 @@ export function OwnerRestaurantsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Restaurant | null>(null);
   const [form, setForm] = useState<RestaurantFormState>(EMPTY_FORM);
+  const [mapAddress, setMapAddress] = useState<MapAddressInput | null>(null);
 
   const { data: restaurants = [], isLoading, isError, error, refetch } = useQuery({
     queryKey: ['my-restaurants'],
@@ -63,7 +66,10 @@ export function OwnerRestaurantsPage() {
       const payload = {
         name: form.name.trim(),
         description: form.description.trim() || undefined,
-        address: form.address.trim(),
+        address: (mapAddress?.formattedAddress || form.address).trim(),
+        latitude: mapAddress?.latitude ?? null,
+        longitude: mapAddress?.longitude ?? null,
+        placeId: mapAddress?.placeId ?? null,
         phone: form.phone.trim() || undefined,
         imageUrl: form.imageUrl.trim() || undefined,
         cuisines,
@@ -88,6 +94,7 @@ export function OwnerRestaurantsPage() {
   function openCreate() {
     setEditing(null);
     setForm(EMPTY_FORM);
+    setMapAddress(null);
     setModalOpen(true);
   }
 
@@ -104,6 +111,17 @@ export function OwnerRestaurantsPage() {
       minOrder: String(r.minOrder ?? 0),
       estimatedDeliveryMinutes: String(r.estimatedDeliveryMinutes ?? 25),
     });
+    setMapAddress(
+      typeof r.latitude === 'number' && typeof r.longitude === 'number'
+        ? {
+            label: 'Cửa hàng',
+            formattedAddress: r.address,
+            latitude: r.latitude,
+            longitude: r.longitude,
+            placeId: r.placeId || null,
+          }
+        : null,
+    );
     setModalOpen(true);
   }
 
@@ -113,8 +131,8 @@ export function OwnerRestaurantsPage() {
       toast.error('Tên quán tối thiểu 2 ký tự');
       return;
     }
-    if (form.address.trim().length < 5) {
-      toast.error('Địa chỉ tối thiểu 5 ký tự');
+    if (!mapAddress || mapAddress.formattedAddress.trim().length < 5) {
+      toast.error('Vui lòng chọn địa chỉ quán trên Google Maps');
       return;
     }
     if (form.phone && !/^[0-9+]{9,15}$/.test(form.phone.trim())) {
@@ -180,6 +198,14 @@ export function OwnerRestaurantsPage() {
                     <p className="text-xs text-gray-500 mt-1 flex items-center gap-1">
                       <MapPin className="h-3.5 w-3.5 shrink-0" /> {r.address}
                     </p>
+                    <a
+                      href={buildGoogleMapsPlaceUrl({ lat: r.latitude, lng: r.longitude, address: r.address })}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[11px] font-semibold text-[#EE4D2D] hover:underline inline-flex items-center gap-1 mt-1"
+                    >
+                      Xem vị trí trên Google Maps <ExternalLink className="h-3 w-3" />
+                    </a>
                     <div className="flex items-center gap-3 mt-2.5 text-xs text-gray-600">
                       <span>Ship: {formatVnd(r.deliveryFee)}</span>
                       <span>·</span>
@@ -244,21 +270,25 @@ export function OwnerRestaurantsPage() {
             onChange={(e) => setForm({ ...form, description: e.target.value })}
             placeholder="Giới thiệu ngắn về món đặc trưng..."
           />
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <Input
-              label="Địa chỉ *"
-              value={form.address}
-              onChange={(e) => setForm({ ...form, address: e.target.value })}
-              placeholder="123 Nguyễn Huệ, Q.1, TP.HCM"
-              required
-            />
-            <Input
-              label="Số điện thoại"
-              value={form.phone}
-              onChange={(e) => setForm({ ...form, phone: e.target.value })}
-              placeholder="02838000099"
-            />
-          </div>
+          <GoogleMapAddressPicker
+            title="Địa chỉ nhà hàng trên Google Maps"
+            value={mapAddress}
+            onChange={(next) => {
+              setMapAddress(next);
+              if (next) setForm((prev) => ({ ...prev, address: next.formattedAddress }));
+            }}
+            showLabel={false}
+            showDetail={false}
+            defaultLabel="Cửa hàng"
+            heightClass="h-52"
+            required
+          />
+          <Input
+            label="Số điện thoại quán"
+            value={form.phone}
+            onChange={(e) => setForm({ ...form, phone: e.target.value })}
+            placeholder="02838000099"
+          />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <Input
               label="Loại ẩm thực (phân cách bởi dấu phẩy)"

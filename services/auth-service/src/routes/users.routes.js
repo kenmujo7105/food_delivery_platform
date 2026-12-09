@@ -2,9 +2,11 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { z } = require('zod');
 const users = require('../repositories/user.repository');
+const addressRepo = require('../repositories/address.repository');
 const { requireUser, requireRole, validate } = require('../middleware');
 const { notFound, badRequest, conflict } = require('../lib/errors');
 const { validateRealVnPhone } = require('../lib/phone');
+const { mapAddressSchema } = require('../lib/address-schema');
 
 const router = express.Router();
 router.use(requireUser);
@@ -44,7 +46,7 @@ const statusSchema = z.object({ isActive: z.boolean() });
 router.get('/me', async (req, res) => {
   const user = await users.findById(req.user.id);
   if (!user) throw notFound('User not found');
-  res.json(users.toUser(user));
+  res.json(await users.toUserWithAddresses(user));
 });
 
 router.put('/me', validate(profileSchema), async (req, res) => {
@@ -56,7 +58,33 @@ router.put('/me', validate(profileSchema), async (req, res) => {
   }
   const user = await users.updateProfile(req.user.id, req.validated);
   if (!user) throw notFound('User not found');
-  res.json(users.toUser(user));
+  res.json(await users.toUserWithAddresses(user));
+});
+
+// ───────────── Sổ địa chỉ (Google Maps) ─────────────
+router.get('/me/addresses', async (req, res) => {
+  const addresses = await addressRepo.listByUserId(req.user.id);
+  res.json(addresses);
+});
+
+router.post('/me/addresses', validate(mapAddressSchema), async (req, res) => {
+  const created = await addressRepo.createAddress(req.user.id, req.validated);
+  res.status(201).json(created);
+});
+
+router.put('/me/addresses/:addressId', validate(mapAddressSchema), async (req, res) => {
+  const updated = await addressRepo.updateAddress(req.user.id, req.params.addressId, req.validated);
+  res.json(updated);
+});
+
+router.patch('/me/addresses/:addressId/default', async (req, res) => {
+  const updated = await addressRepo.setDefaultAddress(req.user.id, req.params.addressId);
+  res.json(updated);
+});
+
+router.delete('/me/addresses/:addressId', async (req, res) => {
+  const remaining = await addressRepo.deleteAddress(req.user.id, req.params.addressId);
+  res.json({ addresses: remaining });
 });
 
 router.put('/me/password', validate(passwordSchema), async (req, res) => {

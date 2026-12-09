@@ -13,33 +13,69 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { GoogleMapAddressPickerModal } from '@/components/GoogleMapAddressPickerModal';
 import { COLORS, formatVnd } from '@/constants/foodTheme';
 import { useAuth } from '@/context/AuthContext';
 import { useCart } from '@/context/CartContext';
 import { api } from '@/lib/api';
-import type { PaymentMethod } from '@/types/api';
+import type { MapAddressInput, PaymentMethod, UserAddress } from '@/types/api';
 
 export default function CheckoutScreen() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { restaurant, entries, subtotal, deliveryFee, total, addItem, decrementItem, clearCart } =
     useCart();
   const router = useRouter();
 
-  const [deliveryAddress, setDeliveryAddress] = useState(
-    user?.address || '268 Lý Thường Kiệt, Q.10, TP.HCM',
-  );
-  const [phone, setPhone] = useState(user?.phone || '0901234567');
+  const [savedAddresses, setSavedAddresses] = useState<UserAddress[]>(user?.addresses || []);
+  const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
+  const [selectedAddress, setSelectedAddress] = useState<MapAddressInput | null>(null);
+  const [mapModalVisible, setMapModalVisible] = useState(false);
+
+  const [phone, setPhone] = useState(user?.phone || '');
   const [note, setNote] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('wallet');
   const [walletBalance, setWalletBalance] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    if (!user || user.role !== 'customer') return;
     api
       .getWallet()
       .then((w) => setWalletBalance(w.balance))
       .catch(() => setWalletBalance(null));
-  }, []);
+    api
+      .listAddresses()
+      .then((list) => {
+        setSavedAddresses(list);
+        if (list.length > 0 && !selectedAddress) {
+          const def = list.find((a) => a.isDefault) || list[0];
+          setSelectedAddressId(def.id);
+          setSelectedAddress({
+            label: def.label,
+            formattedAddress: def.formattedAddress,
+            detail: def.detail || null,
+            latitude: def.latitude,
+            longitude: def.longitude,
+            placeId: def.placeId || null,
+          });
+        }
+      })
+      .catch(() => {
+        /* ignore */
+      });
+  }, [user?.id]);
+
+  if (!user || user.role !== 'customer') {
+    return (
+      <View style={styles.center}>
+        <Text style={{ fontSize: 40 }}>🔒</Text>
+        <Text style={styles.emptyTitle}>Vui lòng đăng nhập tài khoản Khách hàng</Text>
+        <Pressable style={styles.backBtn} onPress={() => router.replace('/(auth)/login')}>
+          <Text style={styles.backBtnText}>Đăng nhập ngay</Text>
+        </Pressable>
+      </View>
+    );
+  }
 
   if (!restaurant || entries.length === 0) {
     return (
@@ -55,9 +91,35 @@ export default function CheckoutScreen() {
 
   const walletShort = paymentMethod === 'wallet' && walletBalance !== null && walletBalance < total;
 
+  const selectSaved = (addr: UserAddress) => {
+    setSelectedAddressId(addr.id);
+    setSelectedAddress({
+      label: addr.label,
+      formattedAddress: addr.formattedAddress,
+      detail: addr.detail || null,
+      latitude: addr.latitude,
+      longitude: addr.longitude,
+      placeId: addr.placeId || null,
+    });
+  };
+
+  const handlePickedMapAddress = async (picked: MapAddressInput) => {
+    setMapModalVisible(false);
+    try {
+      const created = await api.addAddress(picked);
+      const nextList = await api.listAddresses();
+      setSavedAddresses(nextList);
+      selectSaved(created);
+      void refreshUser();
+    } catch {
+      setSelectedAddressId(null);
+      setSelectedAddress(picked);
+    }
+  };
+
   const handlePlaceOrder = async () => {
-    if (deliveryAddress.trim().length < 5) {
-      Alert.alert('Địa chỉ chưa hợp lệ', 'Vui lòng nhập địa chỉ giao hàng chi tiết (>= 5 ký tự).');
+    if (!selectedAddress || selectedAddress.formattedAddress.trim().length < 5) {
+      Alert.alert('Chưa có địa chỉ', 'Vui lòng chọn địa chỉ giao hàng trên Google Maps.');
       return;
     }
     if (!/^[0-9+]{9,15}$/.test(phone.trim())) {
@@ -65,12 +127,19 @@ export default function CheckoutScreen() {
       return;
     }
 
+    const fullAddress = selectedAddress.detail
+      ? `${selectedAddress.detail}, ${selectedAddress.formattedAddress}`
+      : selectedAddress.formattedAddress;
+
     setSubmitting(true);
     try {
       const order = await api.createOrder({
         restaurantId: restaurant.id,
         items: entries.map((e) => ({ menuItemId: e.item.id, quantity: e.quantity })),
-        deliveryAddress: deliveryAddress.trim(),
+        deliveryAddress: fullAddress.trim(),
+        deliveryLat: selectedAddress.latitude,
+        deliveryLng: selectedAddress.longitude,
+        deliveryPlaceId: selectedAddress.placeId || null,
         phone: phone.trim(),
         note: note.trim() || undefined,
         paymentMethod,
@@ -91,15 +160,47 @@ export default function CheckoutScreen() {
     >
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Thông tin giao hàng</Text>
-          <Text style={styles.label}>Địa chỉ nhận món *</Text>
-          <TextInput
-            style={styles.input}
-            value={deliveryAddress}
-            onChangeText={setDeliveryAddress}
-            placeholder="Số nhà, tên đường, quận..."
-            placeholderTextColor={COLORS.textLight}
-          />
+          <View style={styles.rowBetween}>
+            <Text style={styles.sectionTitle}>Địa chỉ giao hàng (Google Maps)</Text>
+            <Pressable style={styles.mapBtn} onPress={() => setMapModalVisible(true)}>
+              <Ionicons name="map-outline" size={14} color={COLORS.primary} />
+              <Text style={styles.mapBtnText}>Chọn vị trí mới</Text>
+            </Pressable>
+          </View>
+
+          {savedAddresses.map((addr) => {
+            const active = selectedAddressId === addr.id;
+            return (
+              <Pressable
+                key={addr.id}
+                style={[styles.addrOption, active && styles.addrOptionActive]}
+                onPress={() => selectSaved(addr)}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={styles.addrLabel}>
+                    {addr.label} {addr.isDefault ? '· Mặc định' : ''}
+                  </Text>
+                  <Text style={styles.addrText} numberOfLines={2}>
+                    {addr.formattedAddress}
+                  </Text>
+                  {!!addr.detail && <Text style={styles.addrSub}>Chi tiết: {addr.detail}</Text>}
+                </View>
+                <Ionicons
+                  name={active ? 'radio-button-on' : 'radio-button-off'}
+                  size={20}
+                  color={active ? COLORS.primary : COLORS.textLight}
+                />
+              </Pressable>
+            );
+          })}
+
+          {!selectedAddress && (
+            <Pressable style={styles.emptyAddrBtn} onPress={() => setMapModalVisible(true)}>
+              <Ionicons name="location-outline" size={18} color={COLORS.primary} />
+              <Text style={styles.emptyAddrText}>Nhấn để chọn địa chỉ trên Google Maps</Text>
+            </Pressable>
+          )}
+
           <Text style={styles.label}>Số điện thoại *</Text>
           <TextInput
             style={styles.input}
@@ -216,9 +317,9 @@ export default function CheckoutScreen() {
         </View>
 
         <Pressable
-          style={[styles.orderBtn, submitting && { opacity: 0.7 }]}
+          style={[styles.orderBtn, (submitting || !selectedAddress) && { opacity: 0.7 }]}
           onPress={handlePlaceOrder}
-          disabled={submitting}
+          disabled={submitting || !selectedAddress}
         >
           {submitting ? (
             <ActivityIndicator color="#fff" />
@@ -227,13 +328,21 @@ export default function CheckoutScreen() {
           )}
         </Pressable>
       </ScrollView>
+
+      <GoogleMapAddressPickerModal
+        visible={mapModalVisible}
+        initialValue={selectedAddress}
+        title="Chọn địa chỉ giao hàng"
+        onClose={() => setMapModalVisible(false)}
+        onConfirm={handlePickedMapAddress}
+      />
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },
-  emptyTitle: { fontSize: 17, fontWeight: '800', color: COLORS.text },
+  emptyTitle: { fontSize: 17, fontWeight: '800', color: COLORS.text, textAlign: 'center' },
   backBtn: {
     backgroundColor: COLORS.primary,
     paddingHorizontal: 18,
@@ -250,7 +359,45 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
   },
-  sectionTitle: { fontSize: 15, fontWeight: '900', color: COLORS.text },
+  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  sectionTitle: { fontSize: 15, fontWeight: '900', color: COLORS.text, flex: 1 },
+  mapBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.primarySoft,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+  mapBtnText: { fontSize: 12, fontWeight: '800', color: COLORS.primary },
+  addrOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.bg,
+  },
+  addrOptionActive: { borderColor: COLORS.primary, backgroundColor: COLORS.primarySoft },
+  addrLabel: { fontSize: 13, fontWeight: '800', color: COLORS.text },
+  addrText: { fontSize: 13, color: COLORS.text },
+  addrSub: { fontSize: 11, color: COLORS.textMuted },
+  emptyAddrBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: COLORS.primary,
+    backgroundColor: COLORS.primarySoft,
+    padding: 14,
+    borderRadius: 12,
+  },
+  emptyAddrText: { color: COLORS.primary, fontWeight: '800', fontSize: 13 },
   label: { fontSize: 12, fontWeight: '700', color: COLORS.textMuted },
   input: {
     borderWidth: 1,
