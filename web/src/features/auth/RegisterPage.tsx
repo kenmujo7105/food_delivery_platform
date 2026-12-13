@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   ChefHat,
   Clock,
+  Info,
+  Lock,
   MailCheck,
   RefreshCw,
   ShieldCheck,
@@ -16,16 +18,15 @@ import {
 import { toast } from 'sonner';
 import { GoogleAuthButton } from '@/components/auth/GoogleAuthButton';
 import { OtpInput } from '@/components/auth/OtpInput';
-import { GoogleMapAddressPicker } from '@/components/maps/GoogleMapAddressPicker';
+import { MapAddressPicker } from '@/components/maps/MapAddressPicker';
 import { Button, Card, Input, PasswordInput } from '@/components/ui/primitives';
 import { ROLE_META } from '@/constants/status-meta';
 import { api } from '@/lib/api-client';
 import { cn } from '@/lib/format';
 import { validateRealVnPhone } from '@/lib/phone';
 import { useAuthStore } from '@/stores/auth.store';
-import type { MapAddressInput } from '@/types/api';
+import type { MapAddressInput, SelfServiceRole, UserRole } from '@/types/api';
 
-type RegisterRole = 'customer' | 'restaurant_owner' | 'shipper';
 type RegisterStep = 'form' | 'otp' | 'google_complete';
 
 interface GooglePendingState {
@@ -37,7 +38,7 @@ interface GooglePendingState {
   };
 }
 
-const ROLE_OPTIONS: { value: RegisterRole; label: string; desc: string; icon: React.ReactNode }[] = [
+const ROLE_OPTIONS: { value: SelfServiceRole; label: string; desc: string; icon: React.ReactNode }[] = [
   { value: 'customer', label: 'Khách hàng', desc: 'Đặt đồ ăn & thanh toán ví/COD', icon: <ShoppingBag className="h-4 w-4" /> },
   { value: 'restaurant_owner', label: 'Chủ quán', desc: 'Mở quán, quản lý menu & đơn', icon: <ChefHat className="h-4 w-4" /> },
   { value: 'shipper', label: 'Shipper', desc: 'Nhận đơn & giao hàng nhanh', icon: <Truck className="h-4 w-4" /> },
@@ -49,12 +50,26 @@ function formatCountdown(seconds: number) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+function getSelectionConflict(selected: SelfServiceRole[], candidate: SelfServiceRole): string | null {
+  if (selected.includes(candidate)) return null;
+  if (candidate === 'restaurant_owner' && selected.includes('shipper')) {
+    return 'Không thể chọn cùng Shipper';
+  }
+  if (candidate === 'shipper' && selected.includes('restaurant_owner')) {
+    return 'Không thể chọn cùng Chủ quán';
+  }
+  if (selected.length >= 2) {
+    return 'Tối đa 2 vai trò / email';
+  }
+  return null;
+}
+
 export function RegisterPage() {
   const location = useLocation();
   const initialGooglePending = (location.state as { googlePending?: GooglePendingState } | null)?.googlePending || null;
 
   const [step, setStep] = useState<RegisterStep>(initialGooglePending ? 'google_complete' : 'form');
-  const [role, setRole] = useState<RegisterRole>('customer');
+  const [selectedRoles, setSelectedRoles] = useState<SelfServiceRole[]>(['customer']);
   const [fullName, setFullName] = useState(initialGooglePending?.googleProfile.fullName || '');
   const [email, setEmail] = useState(initialGooglePending?.googleProfile.email || '');
   const [password, setPassword] = useState('');
@@ -65,6 +80,8 @@ export function RegisterPage() {
 
   // OTP state
   const [otp, setOtp] = useState('');
+  const [otpMode, setOtpMode] = useState<'register' | 'add_role'>('register');
+  const [existingRolesOnAccount, setExistingRolesOnAccount] = useState<UserRole[]>([]);
   const [otpExpiresIn, setOtpExpiresIn] = useState(0);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [devOtp, setDevOtp] = useState<string | null>(null);
@@ -91,8 +108,32 @@ export function RegisterPage() {
   }, [otpExpiresIn > 0, resendCooldown > 0]);
 
   const phoneCheck = phone.trim() ? validateRealVnPhone(phone) : null;
+  const primaryRole = selectedRoles[0] || 'customer';
 
-  function completeSession(accessToken: string, user: NonNullable<ReturnType<typeof useAuthStore.getState>['user']>, message: string) {
+  function toggleRole(target: SelfServiceRole) {
+    setError(null);
+    if (selectedRoles.includes(target)) {
+      if (selectedRoles.length === 1) {
+        toast.info('Cần chọn ít nhất 1 vai trò');
+        return;
+      }
+      setSelectedRoles((prev) => prev.filter((r) => r !== target));
+      return;
+    }
+
+    const conflict = getSelectionConflict(selectedRoles, target);
+    if (conflict) {
+      toast.error('Không thể kết hợp Chủ quán và Shipper trên cùng 1 tài khoản (tối đa 2 vai trò tương thích)');
+      return;
+    }
+    setSelectedRoles((prev) => [...prev, target]);
+  }
+
+  function completeSession(
+    accessToken: string,
+    user: NonNullable<ReturnType<typeof useAuthStore.getState>['user']>,
+    message: string,
+  ) {
     setSession(accessToken, user);
     qc.clear();
     toast.success(message);
@@ -104,6 +145,10 @@ export function RegisterPage() {
     setError(null);
     setPhoneTouched(true);
 
+    if (selectedRoles.length === 0) {
+      setError('Vui lòng chọn ít nhất 1 vai trò');
+      return;
+    }
     if (fullName.trim().length < 2) {
       setError('Họ tên phải có ít nhất 2 ký tự');
       return;
@@ -122,7 +167,7 @@ export function RegisterPage() {
       return;
     }
     if (!mapAddress) {
-      setError('Vui lòng chọn ít nhất 1 địa chỉ trên Google Maps để đăng ký');
+      setError('Vui lòng chọn ít nhất 1 địa chỉ trên bản đồ để đăng ký');
       return;
     }
 
@@ -134,10 +179,12 @@ export function RegisterPage() {
         fullName: fullName.trim(),
         phone: check.normalized,
         address: mapAddress,
-        role,
+        roles: selectedRoles,
       });
       setPhone(check.normalized);
       setOtp('');
+      setOtpMode(res.mode === 'add_role' ? 'add_role' : 'register');
+      setExistingRolesOnAccount(res.existingRoles || []);
       setOtpExpiresIn(res.expiresInSeconds);
       setResendCooldown(res.resendAfterSeconds);
       setDeliveryMode(res.deliveryMode);
@@ -165,9 +212,11 @@ export function RegisterPage() {
         fullName: fullName.trim(),
         phone: check.valid ? check.normalized : phone.trim(),
         address: mapAddress,
-        role,
+        roles: selectedRoles,
       });
       setOtp('');
+      setOtpMode(res.mode === 'add_role' ? 'add_role' : 'register');
+      setExistingRolesOnAccount(res.existingRoles || []);
       setOtpExpiresIn(res.expiresInSeconds);
       setResendCooldown(res.resendAfterSeconds);
       setDeliveryMode(res.deliveryMode);
@@ -189,26 +238,42 @@ export function RegisterPage() {
       setError('Vui lòng nhập đầy đủ 6 chữ số OTP');
       return;
     }
-    const check = validateRealVnPhone(phone);
-    if (!check.valid) {
-      setError(check.message);
-      return;
-    }
-
-    if (!mapAddress) {
-      setError('Vui lòng chọn địa chỉ trên Google Maps');
-      return;
-    }
 
     setLoading(true);
     try {
+      if (otpMode === 'add_role') {
+        const res = await api.addRoleToExistingAccount({
+          email: email.trim(),
+          password,
+          roles: selectedRoles,
+          otp,
+          displayName: fullName.trim() || undefined,
+        });
+        completeSession(
+          res.accessToken,
+          res.user,
+          `Đã kích hoạt thêm vai trò ${selectedRoles.map((r) => ROLE_META[r].label).join(' & ')} vào tài khoản gốc!`,
+        );
+        return;
+      }
+
+      const check = validateRealVnPhone(phone);
+      if (!check.valid) {
+        setError(check.message);
+        return;
+      }
+      if (!mapAddress) {
+        setError('Vui lòng chọn địa chỉ trên bản đồ');
+        return;
+      }
+
       const res = await api.register({
         email: email.trim(),
         password,
         fullName: fullName.trim(),
         phone: check.normalized,
         address: mapAddress,
-        role,
+        roles: selectedRoles,
         otp,
       });
       completeSession(res.accessToken, res.user, 'Xác thực OTP & đăng ký tài khoản thành công!');
@@ -225,7 +290,10 @@ export function RegisterPage() {
     setError(null);
     setLoading(true);
     try {
-      const res = await api.googleAuth(credential, role);
+      const res = await api.googleAuth(credential, {
+        intent: 'register',
+        roles: selectedRoles,
+      });
       if (res.needsRegistration && res.registrationToken && res.googleProfile) {
         setGooglePending({
           registrationToken: res.registrationToken,
@@ -234,11 +302,15 @@ export function RegisterPage() {
         setFullName(res.googleProfile.fullName || '');
         setEmail(res.googleProfile.email);
         setStep('google_complete');
-        toast.info('Tài khoản Google đã xác minh! Hãy nhập số điện thoại thực để hoàn tất đăng ký.');
+        toast.info('Tài khoản Google đã xác minh! Hãy chọn 1–2 vai trò tương thích và nhập SĐT thực để hoàn tất.');
         return;
       }
       if (res.accessToken && res.user) {
-        completeSession(res.accessToken, res.user, `Chào mừng trở lại, ${res.user.fullName}!`);
+        const addedMsg =
+          res.addedRoles && res.addedRoles.length > 0
+            ? `Đã gắn thêm vai trò ${res.addedRoles.map((r) => ROLE_META[r].label).join(', ')} vào tài khoản Google!`
+            : `Chào mừng trở lại, ${res.user.fullName}!`;
+        completeSession(res.accessToken, res.user, addedMsg);
       }
     } catch (err: any) {
       const msg = err?.message || 'Đăng ký bằng Google thất bại';
@@ -258,6 +330,10 @@ export function RegisterPage() {
       setStep('form');
       return;
     }
+    if (selectedRoles.length === 0) {
+      setError('Vui lòng chọn ít nhất 1 vai trò');
+      return;
+    }
     if (fullName.trim().length < 2) {
       setError('Họ tên phải có ít nhất 2 ký tự');
       return;
@@ -268,7 +344,7 @@ export function RegisterPage() {
       return;
     }
     if (!mapAddress) {
-      setError('Vui lòng chọn ít nhất 1 địa chỉ trên Google Maps để hoàn tất đăng ký');
+      setError('Vui lòng chọn ít nhất 1 địa chỉ trên bản đồ để hoàn tất đăng ký');
       return;
     }
 
@@ -279,7 +355,7 @@ export function RegisterPage() {
         fullName: fullName.trim(),
         phone: check.normalized,
         address: mapAddress,
-        role,
+        roles: selectedRoles,
       });
       completeSession(res.accessToken, res.user, 'Đăng ký bằng Google thành công!');
     } catch (err: any) {
@@ -290,6 +366,59 @@ export function RegisterPage() {
       setLoading(false);
     }
   }
+
+  const roleSelectorBlock = (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-bold text-gray-800">
+          Chọn vai trò ({selectedRoles.length}/2 tối đa)
+        </span>
+        <span className="text-[11px] text-gray-500">Không kết hợp Chủ quán &amp; Shipper</span>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        {ROLE_OPTIONS.map((opt) => {
+          const isSelected = selectedRoles.includes(opt.value);
+          const conflict = getSelectionConflict(selectedRoles, opt.value);
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => toggleRole(opt.value)}
+              className={cn(
+                'p-3 rounded-xl border text-left transition relative',
+                isSelected
+                  ? 'border-[#EE4D2D] bg-[#FFF1EE] text-[#EE4D2D] ring-1 ring-[#EE4D2D]/20'
+                  : conflict
+                    ? 'border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed'
+                    : 'border-gray-200 bg-white hover:border-gray-300 text-gray-800',
+              )}
+            >
+              <div className="flex items-center justify-between gap-1 font-bold text-xs">
+                <span className="inline-flex items-center gap-1.5">
+                  {opt.icon}
+                  {opt.label}
+                </span>
+                {isSelected ? (
+                  <CheckCircle2 className="h-4 w-4 text-[#EE4D2D]" />
+                ) : conflict ? (
+                  <Lock className="h-3.5 w-3.5 text-gray-400" />
+                ) : null}
+              </div>
+              <p className="text-[11px] text-gray-500 mt-1">{conflict || opt.desc}</p>
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-[11px] text-gray-500 flex items-start gap-1.5">
+        <Info className="h-3.5 w-3.5 text-gray-400 shrink-0 mt-0.5" />
+        <span>
+          Một email tạo duy nhất <strong>1 tài khoản gốc</strong>, hỗ trợ kết hợp <strong>Khách hàng + Chủ quán</strong>{' '}
+          hoặc <strong>Khách hàng + Shipper</strong>. Nếu email đã có tài khoản, nhập đúng mật khẩu cũ để kích hoạt thêm
+          vai trò thứ 2.
+        </span>
+      </p>
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-4">
@@ -306,32 +435,12 @@ export function RegisterPage() {
         {/* ───────────── STEP 1: REGISTRATION FORM ───────────── */}
         {step === 'form' && (
           <>
-            <h1 className="text-2xl font-extrabold text-gray-900">Tạo tài khoản mới</h1>
+            <h1 className="text-2xl font-extrabold text-gray-900">Tạo tài khoản / Đăng ký vai trò</h1>
             <p className="text-xs text-gray-500 mt-1">
-              Chọn vai trò, nhập số điện thoại thực và xác thực mã OTP qua email.
+              Chọn 1 hoặc tối đa 2 vai trò tương thích, nhập số điện thoại thực và xác thực mã OTP qua email.
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-5">
-              {ROLE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setRole(opt.value)}
-                  className={cn(
-                    'p-3 rounded-xl border text-left transition',
-                    role === opt.value
-                      ? 'border-[#EE4D2D] bg-[#FFF1EE] text-[#EE4D2D]'
-                      : 'border-gray-200 bg-white hover:border-gray-300 text-gray-800',
-                  )}
-                >
-                  <div className="flex items-center gap-2 font-bold text-xs">
-                    {opt.icon}
-                    {opt.label}
-                  </div>
-                  <p className="text-[11px] text-gray-500 mt-1">{opt.desc}</p>
-                </button>
-              ))}
-            </div>
+            <div className="mt-5">{roleSelectorBlock}</div>
 
             <div className="mt-5">
               <GoogleAuthButton mode="register" disabled={loading} onCredential={handleGoogleCredential} />
@@ -342,7 +451,7 @@ export function RegisterPage() {
                 <span className="w-full border-t border-gray-200" />
               </div>
               <div className="relative flex justify-center text-[11px] uppercase">
-                <span className="bg-white px-3 text-gray-400 font-semibold">Hoặc đăng ký với Email & OTP</span>
+                <span className="bg-white px-3 text-gray-400 font-semibold">Hoặc đăng ký với Email &amp; OTP</span>
               </div>
             </div>
 
@@ -414,23 +523,23 @@ export function RegisterPage() {
                 />
               </div>
 
-              <GoogleMapAddressPicker
-                title="Địa chỉ mặc định trên Google Maps (bắt buộc)"
+              <MapAddressPicker
+                title="Địa chỉ mặc định trên bản đồ (bắt buộc)"
                 value={mapAddress}
                 onChange={setMapAddress}
-                defaultLabel={role === 'restaurant_owner' ? 'Cửa hàng' : 'Nhà riêng'}
+                defaultLabel={primaryRole === 'restaurant_owner' ? 'Cửa hàng' : 'Nhà riêng'}
                 required
               />
 
               <Button type="submit" size="lg" className="w-full mt-2" loading={loading}>
                 <ShieldCheck className="h-4 w-4" />
-                Tiếp tục & Gửi mã OTP
+                Tiếp tục &amp; Gửi mã OTP
               </Button>
             </form>
           </>
         )}
 
-        {/* ───────────── STEP 2: VERIFY REGISTRATION OTP ───────────── */}
+        {/* ───────────── STEP 2: VERIFY REGISTRATION / ADD_ROLE OTP ───────────── */}
         {step === 'otp' && (
           <div className="space-y-5">
             <button
@@ -448,12 +557,23 @@ export function RegisterPage() {
               <div className="mx-auto h-12 w-12 rounded-2xl bg-[#FFF1EE] text-[#EE4D2D] flex items-center justify-center">
                 <MailCheck className="h-6 w-6" />
               </div>
-              <h1 className="text-xl font-extrabold text-gray-900">Xác nhận mã OTP</h1>
+              <h1 className="text-xl font-extrabold text-gray-900">
+                {otpMode === 'add_role' ? 'Xác nhận kích hoạt thêm vai trò' : 'Xác nhận mã OTP'}
+              </h1>
               <p className="text-xs text-gray-500 leading-relaxed">
-                Nhập mã 6 chữ số đã gửi tới <span className="font-bold text-gray-900">{email.trim()}</span> để kích
-                hoạt tài khoản.
+                Nhập mã 6 chữ số đã gửi tới <span className="font-bold text-gray-900">{email.trim()}</span>{' '}
+                {otpMode === 'add_role'
+                  ? `để gắn thêm vai trò ${selectedRoles.map((r) => ROLE_META[r].label).join(', ')} vào tài khoản gốc hiện có.`
+                  : `để kích hoạt tài khoản với vai trò ${selectedRoles.map((r) => ROLE_META[r].label).join(' + ')}.`}
               </p>
             </div>
+
+            {otpMode === 'add_role' && existingRolesOnAccount.length > 0 && (
+              <div className="rounded-xl bg-blue-50 border border-blue-200 p-3 text-xs text-blue-900">
+                Email này đã có tài khoản gốc ({existingRolesOnAccount.map((r) => ROLE_META[r].label).join(', ')}). Hệ
+                thống sẽ <strong>giữ nguyên tài khoản &amp; mật khẩu hiện tại</strong> và chỉ gắn thêm hồ sơ vai trò mới.
+              </div>
+            )}
 
             {deliveryMode === 'dev' && devOtp && (
               <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-900 flex items-center justify-between gap-3">
@@ -509,7 +629,7 @@ export function RegisterPage() {
 
               <Button type="submit" size="lg" className="w-full" loading={loading} disabled={otp.length < 6}>
                 <CheckCircle2 className="h-4 w-4" />
-                Xác nhận & Tạo tài khoản
+                {otpMode === 'add_role' ? 'Xác nhận & Kích hoạt vai trò mới' : 'Xác nhận & Tạo tài khoản'}
               </Button>
             </form>
           </div>
@@ -533,7 +653,7 @@ export function RegisterPage() {
             <div>
               <h1 className="text-2xl font-extrabold text-gray-900">Hoàn tất đăng ký Google</h1>
               <p className="text-xs text-gray-500 mt-1">
-                Email Google đã được xác minh. Chọn vai trò và bổ sung số điện thoại thực để bắt đầu.
+                Email Google đã được xác minh. Chọn 1 hoặc tối đa 2 vai trò tương thích và bổ sung số điện thoại thực.
               </p>
             </div>
 
@@ -558,27 +678,7 @@ export function RegisterPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {ROLE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setRole(opt.value)}
-                  className={cn(
-                    'p-3 rounded-xl border text-left transition',
-                    role === opt.value
-                      ? 'border-[#EE4D2D] bg-[#FFF1EE] text-[#EE4D2D]'
-                      : 'border-gray-200 bg-white hover:border-gray-300 text-gray-800',
-                  )}
-                >
-                  <div className="flex items-center gap-2 font-bold text-xs">
-                    {opt.icon}
-                    {opt.label}
-                  </div>
-                  <p className="text-[11px] text-gray-500 mt-1">{opt.desc}</p>
-                </button>
-              ))}
-            </div>
+            {roleSelectorBlock}
 
             <form onSubmit={onCompleteGoogleRegister} className="space-y-3.5">
               {error && (
@@ -616,11 +716,11 @@ export function RegisterPage() {
                 )}
               </div>
 
-              <GoogleMapAddressPicker
-                title="Địa chỉ mặc định trên Google Maps (bắt buộc)"
+              <MapAddressPicker
+                title="Địa chỉ mặc định trên bản đồ (bắt buộc)"
                 value={mapAddress}
                 onChange={setMapAddress}
-                defaultLabel={role === 'restaurant_owner' ? 'Cửa hàng' : 'Nhà riêng'}
+                defaultLabel={primaryRole === 'restaurant_owner' ? 'Cửa hàng' : 'Nhà riêng'}
                 required
               />
 

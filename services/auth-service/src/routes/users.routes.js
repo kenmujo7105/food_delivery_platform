@@ -3,13 +3,19 @@ const bcrypt = require('bcryptjs');
 const { z } = require('zod');
 const users = require('../repositories/user.repository');
 const addressRepo = require('../repositories/address.repository');
+const roleProfiles = require('../repositories/role-profile.repository');
 const { requireUser, requireRole, validate } = require('../middleware');
-const { notFound, badRequest, conflict } = require('../lib/errors');
+const { notFound, badRequest, conflict, forbidden } = require('../lib/errors');
 const { validateRealVnPhone } = require('../lib/phone');
 const { mapAddressSchema } = require('../lib/address-schema');
+const { signAccessToken } = require('../lib/tokens');
+const { getAvailableRolesToAdd, ROLE_LABELS } = require('../lib/role-rules');
 
 const router = express.Router();
 router.use(requireUser);
+
+const selfServiceRoleSchema = z.enum(['customer', 'restaurant_owner', 'shipper']);
+const anyRoleSchema = z.enum(['customer', 'restaurant_owner', 'shipper', 'admin']);
 
 const optionalRealPhoneSchema = z
   .string()
@@ -29,24 +35,52 @@ const profileSchema = z.object({
   address: z.string().trim().max(500).optional(),
 });
 
+const addRoleProfileSchema = z.object({
+  role: selfServiceRoleSchema,
+  displayName: z.string().trim().min(2).max(255).optional(),
+  contactPhone: optionalRealPhoneSchema,
+  metadata: z.record(z.unknown()).optional(),
+  makeDefault: z.boolean().optional(),
+  switchImmediately: z.boolean().optional(),
+});
+
+const updateRoleProfileSchema = z.object({
+  displayName: z.string().trim().min(2).max(255).optional(),
+  contactPhone: optionalRealPhoneSchema,
+  metadata: z.record(z.unknown()).optional(),
+});
+
 const passwordSchema = z.object({
   currentPassword: z.string().optional(),
   newPassword: z.string().min(6, 'Mật khẩu mới tối thiểu 6 ký tự').max(100),
 });
 
 const listSchema = z.object({
-  role: z.enum(['customer', 'restaurant_owner', 'shipper', 'admin']).optional(),
+  role: anyRoleSchema.optional(),
   search: z.string().optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 
 const statusSchema = z.object({ isActive: z.boolean() });
+const roleStatusSchema = z.object({
+  status: z.enum(['active', 'pending_verification', 'suspended']),
+});
 
 router.get('/me', async (req, res) => {
   const user = await users.findById(req.user.id);
   if (!user) throw notFound('User not found');
-  res.json(await users.toUserWithAddresses(user));
+  if (!user.is_active) throw forbidden('Tài khoản đã bị khoá');
+
+  const fullUser = await users.toUserWithContext(user, { activeRole: req.user.role });
+  const activeProfile = fullUser.roleProfiles.find((p) => p.role === req.user.role);
+  if (activeProfile && activeProfile.status !== 'active') {
+    throw forbidden(
+      `Hồ sơ vai trò ${ROLE_LABELS[req.user.role] || req.user.role} đã bị tạm khoá`,
+      { code: 'ROLE_SUSPENDED', role: req.user.role },
+    );
+  }
+  res.json(fullUser);
 });
 
 router.put('/me', validate(profileSchema), async (req, res) => {
@@ -58,10 +92,75 @@ router.put('/me', validate(profileSchema), async (req, res) => {
   }
   const user = await users.updateProfile(req.user.id, req.validated);
   if (!user) throw notFound('User not found');
-  res.json(await users.toUserWithAddresses(user));
+  res.json(await users.toUserWithContext(user, { activeRole: req.user.role }));
 });
 
-// ───────────── Sổ địa chỉ (Google Maps) ─────────────
+// ───────────── Hồ sơ vai trò (Role Profiles) của tài khoản gốc ─────────────
+router.get('/me/roles', async (req, res) => {
+  const user = await users.findById(req.user.id);
+  if (!user) throw notFound('User not found');
+  const profiles = await roleProfiles.listByUserId(req.user.id);
+  res.json({
+    activeRole: req.user.role,
+    defaultRole: user.default_role || user.role,
+    roles: profiles.filter((p) => p.status === 'active').map((p) => p.role),
+    roleProfiles: profiles,
+    availableRolesToAdd: getAvailableRolesToAdd(profiles.map((p) => p.role)),
+  });
+});
+
+router.post('/me/roles', validate(addRoleProfileSchema), async (req, res) => {
+  const { role, displayName, contactPhone, metadata, makeDefault, switchImmediately } = req.validated;
+  const account = await users.findById(req.user.id);
+  if (!account) throw notFound('User not found');
+  if (!account.is_active) throw forbidden('Tài khoản đã bị khoá');
+
+  const { profile, profiles } = await roleProfiles.addRoleProfile(req.user.id, {
+    role,
+    displayName,
+    contactPhone,
+    metadata,
+    makeDefault,
+  });
+
+  const targetActiveRole = switchImmediately ? role : req.user.role;
+  const updatedAccount = switchImmediately
+    ? (await users.updateLastActiveRole(req.user.id, role)) || account
+    : account;
+  const fullUser = await users.toUserWithContext(updatedAccount, { activeRole: targetActiveRole });
+  const activeProfile =
+    profiles.find((p) => p.role === targetActiveRole) || profile;
+
+  res.status(201).json({
+    profile,
+    roleProfiles: fullUser.roleProfiles,
+    availableRolesToAdd: fullUser.availableRolesToAdd,
+    user: fullUser,
+    ...(switchImmediately ? { accessToken: signAccessToken(updatedAccount, activeProfile, fullUser.roles) } : {}),
+  });
+});
+
+router.patch('/me/roles/:role', validate(updateRoleProfileSchema), async (req, res) => {
+  const parsedRole = anyRoleSchema.safeParse(req.params.role);
+  if (!parsedRole.success) throw badRequest('Vai trò không hợp lệ');
+
+  const updated = await roleProfiles.updateRoleProfile(req.user.id, parsedRole.data, req.validated);
+  const account = await users.findById(req.user.id);
+  const fullUser = await users.toUserWithContext(account, { activeRole: req.user.role });
+  res.json({ profile: updated, user: fullUser });
+});
+
+router.patch('/me/roles/:role/default', async (req, res) => {
+  const parsedRole = anyRoleSchema.safeParse(req.params.role);
+  if (!parsedRole.success) throw badRequest('Vai trò không hợp lệ');
+
+  const updated = await roleProfiles.setDefaultRole(req.user.id, parsedRole.data);
+  const account = await users.findById(req.user.id);
+  const fullUser = await users.toUserWithContext(account, { activeRole: req.user.role });
+  res.json({ profile: updated, user: fullUser });
+});
+
+// ───────────── Sổ địa chỉ (dùng chung ở cấp Account) ─────────────
 router.get('/me/addresses', async (req, res) => {
   const addresses = await addressRepo.listByUserId(req.user.id);
   res.json(addresses);
@@ -110,9 +209,25 @@ router.get('/', requireRole('admin'), validate(listSchema, 'query'), async (req,
 });
 
 router.patch('/:id/status', requireRole('admin'), validate(statusSchema), async (req, res) => {
+  if (req.params.id === req.user.id && !req.validated.isActive) {
+    throw badRequest('Không thể tự khoá tài khoản quản trị của chính mình');
+  }
   const user = await users.setActive(req.params.id, req.validated.isActive);
   if (!user) throw notFound('User not found');
-  res.json(users.toUser(user));
+  res.json(await users.toUserWithContext(user));
+});
+
+router.patch('/:id/roles/:role/status', requireRole('admin'), validate(roleStatusSchema), async (req, res) => {
+  const parsedRole = anyRoleSchema.safeParse(req.params.role);
+  if (!parsedRole.success) throw badRequest('Vai trò không hợp lệ');
+  if (req.params.id === req.user.id && parsedRole.data === 'admin' && req.validated.status !== 'active') {
+    throw badRequest('Không thể tự khoá vai trò Quản trị viên của chính mình');
+  }
+
+  await roleProfiles.setProfileStatus(req.params.id, parsedRole.data, req.validated.status);
+  const user = await users.findById(req.params.id);
+  if (!user) throw notFound('User not found');
+  res.json(await users.toUserWithContext(user));
 });
 
 module.exports = router;

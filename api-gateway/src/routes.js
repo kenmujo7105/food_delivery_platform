@@ -10,6 +10,7 @@
 const routes = [
   { prefix: '/api/auth', service: 'auth-service', rewrite: '/auth' },
   { prefix: '/api/users', service: 'auth-service', rewrite: '/users' },
+  { prefix: '/api/maps', service: 'auth-service', rewrite: '/maps' },
   { prefix: '/api/restaurants', service: 'restaurant-service', rewrite: '/restaurants' },
   { prefix: '/api/menu-items', service: 'restaurant-service', rewrite: '/menu-items' },
   { prefix: '/api/orders', service: 'order-service', rewrite: '/orders' },
@@ -25,10 +26,11 @@ const routes = [
  */
 const publicRoutes = [
   { method: 'GET', pattern: /^\/api\/auth\/config\/?$/ },
+  { method: 'GET', pattern: /^\/api\/maps\/(search|reverse)\/?$/ },
   {
     method: 'POST',
     pattern:
-      /^\/api\/auth\/(login|register|register\/send-otp|forgot-password|verify-reset-otp|reset-password|google|google\/complete)\/?$/,
+      /^\/api\/auth\/(login|select-role|register|register\/send-otp|register\/add-role|forgot-password|verify-reset-otp|reset-password|google|google\/complete)\/?$/,
   },
   { method: 'GET', pattern: /^\/api\/restaurants(\/[^/]+(\/menu)?)?\/?$/ },
 ];

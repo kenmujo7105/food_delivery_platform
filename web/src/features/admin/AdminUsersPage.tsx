@@ -4,10 +4,11 @@ import { RefreshCw, Search, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { RoleBadge } from '@/components/common/StatusBadge';
 import { Button, Card, EmptyState, ErrorState, Pagination, Skeleton, Switch } from '@/components/ui/primitives';
+import { ROLE_META } from '@/constants/status-meta';
 import { api } from '@/lib/api-client';
 import { cn, formatDateTime } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
-import type { UserRole } from '@/types/api';
+import type { RoleProfileStatus, UserRole } from '@/types/api';
 
 export function AdminUsersPage() {
   const me = useAuthStore((s) => s.user);
@@ -45,6 +46,18 @@ export function AdminUsersPage() {
       );
     },
     onError: (err: any) => toast.error(err?.message || 'Không thể cập nhật trạng thái tài khoản'),
+  });
+
+  const toggleRoleStatus = useMutation({
+    mutationFn: ({ id, role: targetRole, status }: { id: string; role: UserRole; status: RoleProfileStatus }) =>
+      api.setUserRoleStatus(id, targetRole, status),
+    onSuccess: (updated, vars) => {
+      qc.invalidateQueries({ queryKey: ['admin-users'] });
+      toast.success(
+        `${updated.fullName} · ${ROLE_META[vars.role].label}: ${vars.status === 'active' ? 'Đã mở khoá vai trò' : 'Đã khoá vai trò'}`,
+      );
+    },
+    onError: (err: any) => toast.error(err?.message || 'Không thể cập nhật trạng thái vai trò'),
   });
 
   const users = data?.items ?? [];
@@ -121,7 +134,46 @@ export function AdminUsersPage() {
                         <p className="text-[11px] font-mono text-gray-500">{u.email}</p>
                       </td>
                       <td className="px-4 py-3">
-                        <RoleBadge role={u.role} />
+                        <div className="flex flex-wrap gap-1.5">
+                          {(u.roleProfiles && u.roleProfiles.length > 0
+                            ? u.roleProfiles
+                            : [{ id: u.id, role: u.role, status: u.isActive === false ? 'suspended' : 'active' }]
+                          ).map((rp) => {
+                            const isActiveProfile = rp.status === 'active';
+                            const lockOwnAdmin = isSelf && rp.role === 'admin';
+                            return (
+                              <div key={rp.role} className="inline-flex items-center gap-1">
+                                <RoleBadge role={rp.role} />
+                                <button
+                                  type="button"
+                                  disabled={lockOwnAdmin || toggleRoleStatus.isPending}
+                                  title={
+                                    lockOwnAdmin
+                                      ? 'Không thể khoá vai trò Admin của chính mình'
+                                      : isActiveProfile
+                                        ? `Khoá riêng vai trò ${ROLE_META[rp.role].label}`
+                                        : `Mở khoá vai trò ${ROLE_META[rp.role].label}`
+                                  }
+                                  onClick={() =>
+                                    toggleRoleStatus.mutate({
+                                      id: u.id,
+                                      role: rp.role,
+                                      status: isActiveProfile ? 'suspended' : 'active',
+                                    })
+                                  }
+                                  className={cn(
+                                    'px-1.5 py-0.5 rounded text-[10px] font-bold border transition disabled:opacity-40',
+                                    isActiveProfile
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-red-50 hover:text-red-700 hover:border-red-200'
+                                      : 'bg-red-50 text-red-700 border-red-200 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200',
+                                  )}
+                                >
+                                  {isActiveProfile ? 'Bật' : 'Khoá'}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-gray-600">
                         <p>{u.phone || '—'}</p>

@@ -8,6 +8,7 @@ import { ROLE_META } from '@/constants/status-meta';
 import { api } from '@/lib/api-client';
 import { cn } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
+import type { UserRole } from '@/types/api';
 
 export function DemoRoleSwitcher() {
   const [open, setOpen] = useState(false);
@@ -26,10 +27,15 @@ export function DemoRoleSwitcher() {
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
-  async function handleSwitch(email: string, password: string) {
+  async function handleSwitch(email: string, password: string, preferredRole?: UserRole) {
     setSwitchingEmail(email);
     try {
-      const res = await api.login(email, password);
+      const res = await api.login(email, password, { preferredRole });
+      if (res.requiresRoleSelection) {
+        toast.info('Vui lòng chọn vai trò trên trang đăng nhập');
+        navigate('/login');
+        return;
+      }
       setSession(res.accessToken, res.user);
       qc.clear();
       setOpen(false);
@@ -51,7 +57,7 @@ export function DemoRoleSwitcher() {
         className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-dashed border-gray-300 bg-gray-50/80 hover:bg-orange-50 hover:border-[#EE4D2D]/50 text-xs font-semibold text-gray-700 transition"
       >
         <ArrowLeftRight className="h-3.5 w-3.5 text-[#EE4D2D]" />
-        <span className="hidden sm:inline">Đổi vai trò</span>
+        <span className="hidden sm:inline">Demo</span>
       </button>
 
       {open && (
@@ -69,7 +75,7 @@ export function DemoRoleSwitcher() {
                   key={acc.email}
                   type="button"
                   disabled={!!switchingEmail}
-                  onClick={() => handleSwitch(acc.email, acc.password)}
+                  onClick={() => handleSwitch(acc.email, acc.password, acc.role)}
                   className={cn(
                     'w-full text-left px-2.5 py-2 rounded-xl transition flex items-start justify-between gap-2',
                     isCurrent ? 'bg-[#FFF1EE] text-[#EE4D2D]' : 'hover:bg-gray-50 text-gray-800',

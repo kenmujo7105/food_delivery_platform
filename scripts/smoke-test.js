@@ -2,7 +2,20 @@
  * Kiểm thử tích hợp nhanh toàn hệ thống thông qua API Gateway.
  * Chạy: node scripts/smoke-test.js  (yêu cầu Node 18+ và hệ thống đang chạy)
  */
+const { execSync } = require('child_process');
 const BASE = process.env.GATEWAY_URL || 'http://localhost:8080';
+
+function resolveOtp(email, res) {
+  if (res?.data?.devOtp) return res.data.devOtp;
+  try {
+    const logs = execSync('docker compose logs --tail=120 auth-service', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const escaped = email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const matches = [...logs.matchAll(new RegExp(`to=${escaped}\\s+code=(\\d{6})`, 'g'))];
+    return matches.length > 0 ? matches[matches.length - 1][1] : null;
+  } catch {
+    return null;
+  }
+}
 
 let passed = 0;
 let failed = 0;
@@ -65,9 +78,10 @@ async function sagaTests({ owner, owner2, customer, admin }) {
   const otpRes = await call('POST', '/api/auth/register/send-otp', {
     body: { email, password: '123456', fullName: 'Saga Tester', phone, address: defaultTestAddress },
   });
+  const buyerOtp = resolveOtp(email, otpRes);
   const buyer = (
     await call('POST', '/api/auth/register', {
-      body: { email, password: '123456', fullName: 'Saga Tester', phone, address: defaultTestAddress, otp: otpRes.data?.devOtp },
+      body: { email, password: '123456', fullName: 'Saga Tester', phone, address: defaultTestAddress, otp: buyerOtp },
     })
   ).data.accessToken;
   const balance = async () => (await call('GET', '/api/wallets/me', { token: buyer })).data.balance;
@@ -85,6 +99,8 @@ async function sagaTests({ owner, owner2, customer, admin }) {
         restaurantId: pho.id,
         items: [{ menuItemId: dacBiet.id, quantity }],
         deliveryAddress: '268 Lý Thường Kiệt, Q.10, TP.HCM',
+        deliveryLat: 10.7721,
+        deliveryLng: 106.6579,
         phone: '0901234567',
         paymentMethod,
       },
@@ -148,22 +164,320 @@ async function sagaTests({ owner, owner2, customer, admin }) {
   const payment = await call('GET', `/api/payments/order/${o1.data.id}`, { token: buyer });
   check('Tra cứu giao dịch của đơn', payment.data?.status === 'succeeded' && payment.data.amount === 165000, payment);
 
-  // 8. Delivery Service and Notification Service
-  // 8. Delivery Service and Notification Service
-  console.log('\nDelivery & Notification Service');
+  // 8. Delivery Service, Live Shipper Tracking & Notification Service
+  console.log('\nDelivery, Tracking & Notification Service');
+  const shipper = await login('shipper@food.local');
+  check('Đăng nhập shipper', !!shipper);
+
+  const trackCfg = await call('GET', '/api/deliveries/config', { token: buyer });
+  check(
+    'GET /api/deliveries/config trả về cấu hình tracking',
+    trackCfg.status === 200 && typeof trackCfg.data?.demoMode === 'boolean' && trackCfg.data?.geofenceMeters > 0,
+    trackCfg,
+  );
+
   // Chờ delivery được tạo bất đồng bộ (Saga)
-  const getDeliveries = () => call('GET', '/api/deliveries', { token: admin });
-  const dList = await waitFor(getDeliveries, (res) => Array.isArray(res.data) && res.data.some(d => d.order_id === o1.data.id));
-  const delivery = Array.isArray(dList?.data) ? dList.data.find(d => d.order_id === o1.data.id) : null;
+  const getDeliveries = () => call('GET', '/api/deliveries', { token: shipper });
+  const dList = await waitFor(getDeliveries, (res) => Array.isArray(res.data) && res.data.some((d) => d.order_id === o1.data.id));
+  const delivery = Array.isArray(dList?.data) ? dList.data.find((d) => d.order_id === o1.data.id) : null;
   check('Delivery được tạo khi đơn hàng confirmed', !!delivery, delivery);
 
-  if (delivery) {
-    const updated = await call('PATCH', `/api/deliveries/${delivery.id}/status`, { token: admin, body: { status: 'picking_up' } });
-    check('Cập nhật trạng thái giao hàng', updated.status === 200 && updated.data.status === 'picking_up', updated);
+  if (delivery && shipper) {
+    const picked = await call('PATCH', `/api/deliveries/${delivery.id}/status`, {
+      token: shipper,
+      body: { status: 'picking_up' },
+    });
+    check('Shipper nhận đơn (picking_up)', picked.status === 200 && picked.data.status === 'picking_up', picked);
+
+    const delivering = await call('PATCH', `/api/deliveries/${delivery.id}/status`, {
+      token: shipper,
+      body: { status: 'delivering' },
+    });
+    check('Shipper bắt đầu giao (delivering)', delivering.status === 200 && delivering.data.status === 'delivering', delivering);
+
+    // Lấy tuyến đường OSRM (hoặc fallback) Quán -> Khách
+    const routeRes = await call('GET', `/api/deliveries/${delivery.id}/route`, { token: shipper });
+    check(
+      'GET /api/deliveries/:id/route trả về polyline >= 2 điểm',
+      routeRes.status === 200 && Array.isArray(routeRes.data?.coordinates) && routeRes.data.coordinates.length >= 2,
+      routeRes.status === 200 ? { points: routeRes.data?.coordinates?.length, provider: routeRes.data?.provider } : routeRes,
+    );
+
+    // Kiểm tra bảo mật & validation
+    const custPostLoc = await call('POST', `/api/deliveries/${delivery.id}/location`, {
+      token: buyer,
+      body: { lat: 10.772, lng: 106.68, source: 'gps' },
+    });
+    check('Khách không thể POST vị trí shipper -> 403', custPostLoc.status === 403, custPostLoc);
+
+    const badCoord = await call('POST', `/api/deliveries/${delivery.id}/location`, {
+      token: shipper,
+      body: { lat: 999, lng: 106.68, source: 'gps' },
+    });
+    check('Tọa độ không hợp lệ -> 400', badCoord.status === 400, badCoord);
+
+    const otherCustTrack = await call('GET', `/api/deliveries/track/${o1.data.id}`, { token: customer });
+    check('Khách hàng khác không xem được tracking đơn này -> 403', otherCustTrack.status === 403, otherCustTrack);
+
+    // Shipper gửi vị trí giữa đường & cuối đường
+    const coords = routeRes.data?.coordinates || [[10.7712, 106.6929], [10.7721, 106.6579]];
+    const midPt = coords[Math.floor(coords.length / 2)];
+    const endPt = coords[coords.length - 1];
+
+    const midPost = await call('POST', `/api/deliveries/${delivery.id}/location`, {
+      token: shipper,
+      body: { lat: midPt[0], lng: midPt[1], source: trackCfg.data?.demoMode ? 'simulated' : 'gps' },
+    });
+    check(
+      'Shipper gửi vị trí dọc lộ trình -> 200 kèm ETA & progress',
+      midPost.status === 200 && typeof midPost.data?.progress === 'number',
+      midPost,
+    );
+
+    const buyerTrack = await call('GET', `/api/deliveries/track/${o1.data.id}`, { token: buyer });
+    check(
+      'Khách chủ đơn theo dõi vị trí shipper -> 200 kèm polyline & tọa độ shipper',
+      buyerTrack.status === 200 &&
+        buyerTrack.data?.shipper?.lat === midPt[0] &&
+        Array.isArray(buyerTrack.data?.route?.coordinates),
+      buyerTrack.status === 200 ? { status: buyerTrack.data?.status, shipper: buyerTrack.data?.shipper } : buyerTrack,
+    );
+
+    // Gửi điểm cuối -> vào vùng geofence -> Giao thành công
+    const endPost = await call('POST', `/api/deliveries/${delivery.id}/location`, {
+      token: shipper,
+      body: { lat: endPt[0], lng: endPt[1], source: trackCfg.data?.demoMode ? 'simulated' : 'gps' },
+    });
+    check(
+      'Shipper tới tọa độ đích -> withinGeofence = true',
+      endPost.status === 200 && endPost.data?.withinGeofence === true,
+      endPost,
+    );
+
+    const completed = await call('PATCH', `/api/deliveries/${delivery.id}/status`, {
+      token: shipper,
+      body: { status: 'delivered' },
+    });
+    check('Shipper hoàn tất giao hàng (delivered)', completed.status === 200 && completed.data?.status === 'delivered', completed);
+
+    const o1Delivered = await waitFor(getOrder(o1.data.id), (o) => o.status === 'delivered');
+    check('Saga đồng bộ đơn hàng -> delivered', o1Delivered.status === 'delivered', o1Delivered?.status);
   }
 
   const notifs = await call('GET', '/api/notifications', { token: admin });
   check('Notification bắt được các sự kiện', notifs.status === 200 && notifs.data?.length > 0, notifs.data?.length);
+}
+
+async function multiRoleTests({ admin }) {
+  console.log('\nMulti-Role Account (1 Account — N Role Profiles)');
+
+  const ts = Date.now();
+  const baseAddr = {
+    label: 'Nhà riêng',
+    formattedAddress: '190 Pasteur, Phường Võ Thị Sáu, Quận 3, TP. Hồ Chí Minh',
+    latitude: 10.7824,
+    longitude: 106.6921,
+  };
+
+  // 1. Chặn đăng ký đồng thời restaurant_owner + shipper
+  const badPair = await call('POST', '/api/auth/register/send-otp', {
+    body: {
+      email: `badpair_${ts}@food.local`,
+      password: '123456',
+      fullName: 'Bad Pair',
+      phone: `035${String(ts).slice(-7)}`,
+      address: baseAddr,
+      roles: ['restaurant_owner', 'shipper'],
+    },
+  });
+  check('Chặn đăng ký đồng thời Chủ quán + Shipper -> 400', badPair.status === 400, badPair);
+
+  // 2. Chặn đăng ký 3 vai trò cùng lúc
+  const badThree = await call('POST', '/api/auth/register/send-otp', {
+    body: {
+      email: `badthree_${ts}@food.local`,
+      password: '123456',
+      fullName: 'Bad Three',
+      phone: `036${String(ts).slice(-7)}`,
+      address: baseAddr,
+      roles: ['customer', 'restaurant_owner', 'shipper'],
+    },
+  });
+  check('Chặn đăng ký 3 vai trò cùng lúc -> 400', badThree.status === 400, badThree);
+
+  // 3. Đăng ký 1 email mới với 2 vai trò hợp lệ (customer + restaurant_owner)
+  const dualEmail = `dual_oc_${ts}@food.local`;
+  const dualPhone = `039${String(ts).slice(-7)}`;
+  const otpDual = await call('POST', '/api/auth/register/send-otp', {
+    body: {
+      email: dualEmail,
+      password: '123456',
+      fullName: 'Dual Owner Customer',
+      phone: dualPhone,
+      address: baseAddr,
+      roles: ['customer', 'restaurant_owner'],
+    },
+  });
+  const dualOtpCode = resolveOtp(dualEmail, otpDual);
+  check('Gửi OTP đăng ký 2 vai trò (Khách + Chủ quán) -> 200', otpDual.status === 200 && !!dualOtpCode, otpDual);
+  const regDual = await call('POST', '/api/auth/register', {
+    body: {
+      email: dualEmail,
+      password: '123456',
+      fullName: 'Dual Owner Customer',
+      phone: dualPhone,
+      address: baseAddr,
+      roles: ['customer', 'restaurant_owner'],
+      otp: dualOtpCode,
+    },
+  });
+  check(
+    'Tạo đúng 1 Account + 2 Role Profiles (Khách + Chủ quán)',
+    regDual.status === 201 &&
+      regDual.data.user.roles?.length === 2 &&
+      regDual.data.user.roleProfiles?.length === 2 &&
+      regDual.data.user.availableRolesToAdd?.length === 0,
+    regDual,
+  );
+
+  // 4. Chặn gắn thêm shipper vào tài khoản đã có restaurant_owner
+  const dualTokenCustomer = regDual.data?.accessToken;
+  const dualAccountId = regDual.data?.user?.id;
+  if (!dualTokenCustomer || !dualAccountId) return;
+  const addConflictingShipper = await call('POST', '/api/users/me/roles', {
+    token: dualTokenCustomer,
+    body: { role: 'shipper' },
+  });
+  check('Chặn thêm Shipper vào tài khoản đã có Chủ quán -> 409', addConflictingShipper.status === 409, addConflictingShipper);
+
+  // 5. Login đa vai trò với selectRolePrompt -> chọn restaurant_owner
+  const promptLogin = await call('POST', '/api/auth/login', {
+    body: { email: dualEmail, password: '123456', selectRolePrompt: true },
+  });
+  check(
+    'Login tài khoản 2 vai trò trả requiresRoleSelection + roleSelectionToken',
+    promptLogin.status === 200 &&
+      promptLogin.data.requiresRoleSelection === true &&
+      !!promptLogin.data.roleSelectionToken,
+    promptLogin,
+  );
+  const selectedOwner = await call('POST', '/api/auth/select-role', {
+    body: { roleSelectionToken: promptLogin.data.roleSelectionToken, role: 'restaurant_owner' },
+  });
+  check(
+    'POST /auth/select-role cấp JWT với activeRole = restaurant_owner & cùng Account ID',
+    selectedOwner.status === 200 &&
+      selectedOwner.data.user.role === 'restaurant_owner' &&
+      selectedOwner.data.user.id === dualAccountId,
+    selectedOwner,
+  );
+
+  // 6. Kiểm tra tách biệt quyền theo Active Role khi switch-role
+  const ownerWalletBlocked = await call('GET', '/api/wallets/me', { token: selectedOwner.data.accessToken });
+  check('Khi activeRole = restaurant_owner bị chặn gọi Ví khách -> 403', ownerWalletBlocked.status === 403, ownerWalletBlocked);
+
+  const switchedToCustomer = await call('POST', '/api/auth/switch-role', {
+    token: selectedOwner.data.accessToken,
+    body: { role: 'customer' },
+  });
+  check(
+    'POST /auth/switch-role chuyển về customer thành công',
+    switchedToCustomer.status === 200 &&
+      switchedToCustomer.data.user.role === 'customer' &&
+      switchedToCustomer.data.user.id === dualAccountId,
+    switchedToCustomer,
+  );
+  const customerWalletOk = await call('GET', '/api/wallets/me', { token: switchedToCustomer.data.accessToken });
+  check('Sau khi chuyển sang customer gọi Ví khách -> 200', customerWalletOk.status === 200, customerWalletOk);
+
+  // 7. Đăng ký 1 vai trò (shipper) -> chặn thêm Chủ quán -> thêm Khách qua /register/add-role (cùng email)
+  const shipEmail = `ship_add_${ts}@food.local`;
+  const shipPhone = `034${String(ts).slice(-7)}`;
+  const shipOtp = await call('POST', '/api/auth/register/send-otp', {
+    body: { email: shipEmail, password: '123456', fullName: 'Shipper Solo', phone: shipPhone, address: baseAddr, role: 'shipper' },
+  });
+  const shipOtpCode = resolveOtp(shipEmail, shipOtp);
+  const shipReg = await call('POST', '/api/auth/register', {
+    body: { email: shipEmail, password: '123456', fullName: 'Shipper Solo', phone: shipPhone, address: baseAddr, role: 'shipper', otp: shipOtpCode },
+  });
+  const shipAccountId = shipReg.data?.user?.id;
+  check('Đăng ký tài khoản Shipper đơn lẻ -> 201', shipReg.status === 201 && shipReg.data.user.role === 'shipper', shipReg);
+
+  const shipAddOwner = await call('POST', '/api/users/me/roles', {
+    token: shipReg.data.accessToken,
+    body: { role: 'restaurant_owner' },
+  });
+  check('Chặn thêm Chủ quán vào tài khoản đã có Shipper -> 409', shipAddOwner.status === 409, shipAddOwner);
+
+  // Chống Account Takeover khi dùng email đã có để đăng ký thêm vai trò với sai mật khẩu
+  const wrongPwAddOtp = await call('POST', '/api/auth/register/send-otp', {
+    body: { email: shipEmail, password: 'wrongpassword', fullName: 'Attacker', phone: shipPhone, address: baseAddr, role: 'customer' },
+  });
+  check('Chặn thêm role vào email đã có khi sai mật khẩu gốc -> 401', wrongPwAddOtp.status === 401, wrongPwAddOtp);
+
+  const validAddOtp = await call('POST', '/api/auth/register/send-otp', {
+    body: { email: shipEmail, password: '123456', fullName: 'Shipper Solo', phone: shipPhone, address: baseAddr, role: 'customer' },
+  });
+  const addRoleOtpCode = resolveOtp(shipEmail, validAddOtp);
+  check(
+    'Gửi OTP add_role cho email đã tồn tại (đúng mật khẩu) -> 200 mode=add_role',
+    validAddOtp.status === 200 && validAddOtp.data.mode === 'add_role' && !!addRoleOtpCode,
+    validAddOtp,
+  );
+  const addedCustomer = await call('POST', '/api/auth/register/add-role', {
+    body: { email: shipEmail, password: '123456', role: 'customer', otp: addRoleOtpCode },
+  });
+  check(
+    'POST /auth/register/add-role gắn thêm customer vào ĐÚNG Account ID cũ',
+    addedCustomer.status === 201 &&
+      addedCustomer.data.user.id === shipAccountId &&
+      addedCustomer.data.user.role === 'customer' &&
+      addedCustomer.data.user.roles?.length === 2,
+    addedCustomer,
+  );
+
+  // 8. Admin khoá riêng 1 Role Profile (restaurant_owner) nhưng giữ nguyên customer
+  const suspendOwnerRole = await call('PATCH', `/api/users/${dualAccountId}/roles/restaurant_owner/status`, {
+    token: admin,
+    body: { status: 'suspended' },
+  });
+  check('Admin khoá riêng role restaurant_owner -> 200', suspendOwnerRole.status === 200, suspendOwnerRole);
+  const switchToSuspended = await call('POST', '/api/auth/switch-role', {
+    token: switchedToCustomer.data.accessToken,
+    body: { role: 'restaurant_owner' },
+  });
+  check('Switch sang role bị khoá -> 403', switchToSuspended.status === 403, switchToSuspended);
+  const customerStillAlive = await call('GET', '/api/users/me', { token: switchedToCustomer.data.accessToken });
+  check('Role customer còn lại trên cùng Account vẫn hoạt động -> 200', customerStillAlive.status === 200, customerStillAlive);
+
+  // Khoá toàn bộ Account gốc -> mọi đăng nhập bị chặn
+  const lockAccount = await call('PATCH', `/api/users/${dualAccountId}/status`, {
+    token: admin,
+    body: { isActive: false },
+  });
+  check('Admin khoá toàn bộ Account gốc -> 200', lockAccount.status === 200, lockAccount);
+  const loginLocked = await call('POST', '/api/auth/login', {
+    body: { email: dualEmail, password: '123456' },
+  });
+  check('Đăng nhập vào Account bị khoá -> 403', loginLocked.status === 403, loginLocked);
+
+  // 9. Kiểm tra 2 tài khoản demo 2 vai trò đã seed sẵn
+  const demoOC = await call('POST', '/api/auth/login', {
+    body: { email: 'owner-customer@food.local', password: '123456', selectRolePrompt: true },
+  });
+  check(
+    'Demo owner-customer@food.local có 2 vai trò (Khách + Chủ quán)',
+    demoOC.status === 200 && demoOC.data.requiresRoleSelection === true && demoOC.data.roles?.length === 2,
+    demoOC,
+  );
+  const demoSC = await call('POST', '/api/auth/login', {
+    body: { email: 'shipper-customer@food.local', password: '123456', selectRolePrompt: true },
+  });
+  check(
+    'Demo shipper-customer@food.local có 2 vai trò (Khách + Shipper)',
+    demoSC.status === 200 && demoSC.data.requiresRoleSelection === true && demoSC.data.roles?.length === 2,
+    demoSC,
+  );
 }
 
 async function main() {
@@ -202,9 +516,10 @@ async function main() {
   const sendOtp = await call('POST', '/api/auth/register/send-otp', {
     body: { email, password: '123456', fullName: 'Test User', phone, address: testMapAddress },
   });
-  check('Gửi OTP đăng ký -> 200', sendOtp.status === 200 && !!sendOtp.data?.devOtp, sendOtp);
+  const regOtpCode = resolveOtp(email, sendOtp);
+  check('Gửi OTP đăng ký -> 200', sendOtp.status === 200 && !!regOtpCode, sendOtp);
   const reg = await call('POST', '/api/auth/register', {
-    body: { email, password: '123456', fullName: 'Test User', phone, address: testMapAddress, otp: sendOtp.data?.devOtp },
+    body: { email, password: '123456', fullName: 'Test User', phone, address: testMapAddress, otp: regOtpCode },
   });
   check('Xác nhận OTP & đăng ký tài khoản mới', reg.status === 201 && reg.data.user.role === 'customer' && reg.data.user.addresses?.length === 1, reg);
 
@@ -230,9 +545,10 @@ async function main() {
     check('Chặn xoá địa chỉ cuối cùng -> 400', delLast.status === 400, delLast);
   }
   const forgotRes = await call('POST', '/api/auth/forgot-password', { body: { email } });
-  check('Quên mật khẩu gửi OTP -> 200', forgotRes.status === 200 && !!forgotRes.data?.devOtp, forgotRes);
+  const forgotOtpCode = resolveOtp(email, forgotRes);
+  check('Quên mật khẩu gửi OTP -> 200', forgotRes.status === 200 && !!forgotOtpCode, forgotRes);
   const resetRes = await call('POST', '/api/auth/reset-password', {
-    body: { email, otp: forgotRes.data?.devOtp, newPassword: 'newpassword123' },
+    body: { email, otp: forgotOtpCode, newPassword: 'newpassword123' },
   });
   check('Đặt lại mật khẩu bằng OTP -> 200', resetRes.status === 200, resetRes);
   const relogin = await call('POST', '/api/auth/login', { body: { email, password: 'newpassword123' } });
@@ -284,6 +600,7 @@ async function main() {
   const spoof = await fetch(`${BASE}/api/users/me`, { headers: { 'x-user-id': '00000000-0000-4000-8000-000000000001' } });
   check('Giả mạo header x-user-id -> 401', spoof.status === 401);
 
+  await multiRoleTests({ admin });
   await sagaTests({ owner, owner2, customer, admin });
 
   console.log(`\nKết quả: ${passed} passed, ${failed} failed\n`);

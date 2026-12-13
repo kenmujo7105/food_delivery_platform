@@ -59,11 +59,13 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   admin: 'Quản trị viên',
 };
 
-export const DEMO_ACCOUNTS: { label: string; sub: string; email: string; role: UserRole; icon: string }[] = [
+export const DEMO_ACCOUNTS: { label: string; sub: string; email: string; role: UserRole; icon: string; multi?: boolean }[] = [
   { label: 'Khách hàng', sub: 'customer@food.local', email: 'customer@food.local', role: 'customer', icon: '🛍️' },
   { label: 'Chủ quán 1', sub: 'Phở, Cơm tấm, Bánh mì', email: 'owner@food.local', role: 'restaurant_owner', icon: '🍜' },
   { label: 'Chủ quán 2', sub: 'Sushi, Pizza, Trà sữa', email: 'owner2@food.local', role: 'restaurant_owner', icon: '🍣' },
   { label: 'Shipper', sub: 'shipper@food.local', email: 'shipper@food.local', role: 'shipper', icon: '🛵' },
+  { label: 'Khách + Chủ quán', sub: '2 vai trò · 1 email', email: 'owner-customer@food.local', role: 'customer', icon: '✨', multi: true },
+  { label: 'Khách + Shipper', sub: '2 vai trò · 1 email', email: 'shipper-customer@food.local', role: 'customer', icon: '⚡', multi: true },
 ];
 
 const CURATED_IMAGES: Record<string, { url: string; emoji: string; accent: string }> = {

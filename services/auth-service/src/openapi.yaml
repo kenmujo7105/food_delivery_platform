@@ -1,11 +1,12 @@
 openapi: 3.0.3
 info:
   title: Auth Service
-  version: 1.1.0
+  version: 1.2.0
   description: |
-    Quản lý người dùng & xác thực (JWT, OTP đăng ký, Quên/Đặt lại mật khẩu, Google OAuth).
+    Quản lý người dùng & xác thực theo mô hình **1 Tài khoản gốc (Account) — nhiều Hồ sơ vai trò (Role Profiles)**.
+    Mỗi email đăng ký tối đa 2 vai trò tương thích (`customer + restaurant_owner` hoặc `customer + shipper`, cấm kết hợp `restaurant_owner + shipper`).
     Khi gọi qua API Gateway, header `Authorization: Bearer <token>` được Gateway xác thực
-    và chuyển thành các header `x-user-id`, `x-user-role`, `x-user-email`.
+    và chuyển thành các header `x-user-id`, `x-user-role`, `x-user-email`, `x-user-profile-id`, `x-user-roles`.
 servers:
   - url: /api
     description: Qua API Gateway
@@ -19,6 +20,17 @@ components:
       scheme: bearer
       bearerFormat: JWT
   schemas:
+    RoleProfile:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        role: { type: string, enum: [customer, restaurant_owner, shipper, admin] }
+        displayName: { type: string }
+        contactPhone: { type: string, nullable: true }
+        status: { type: string, enum: [active, pending_verification, suspended] }
+        metadata: { type: object }
+        isDefault: { type: boolean }
     User:
       type: object
       properties:
@@ -28,6 +40,11 @@ components:
         phone: { type: string, nullable: true }
         address: { type: string, nullable: true }
         role: { type: string, enum: [customer, restaurant_owner, shipper, admin] }
+        activeRole: { type: string, enum: [customer, restaurant_owner, shipper, admin] }
+        defaultRole: { type: string, enum: [customer, restaurant_owner, shipper, admin] }
+        roles: { type: array, items: { type: string } }
+        roleProfiles: { type: array, items: { $ref: '#/components/schemas/RoleProfile' } }
+        availableRolesToAdd: { type: array, items: { type: string } }
         avatarUrl: { type: string, nullable: true }
         authProvider: { type: string, enum: [local, google] }
         emailVerified: { type: boolean }
@@ -109,10 +126,18 @@ paths:
         '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } } }
         '400': { description: Validation failed hoặc OTP sai/hết hạn, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: Email hoặc SĐT đã tồn tại }
+  /auth/register/add-role:
+    post:
+      tags: [Auth]
+      summary: Đăng ký thêm vai trò thứ 2 tương thích cho email đã có tài khoản gốc
+      responses:
+        '201': { description: Đã gắn thêm vai trò và cấp phiên đăng nhập }
+        '401': { description: Sai mật khẩu tài khoản gốc }
+        '409': { description: Trùng vai trò hoặc xung đột Chủ quán / Shipper }
   /auth/login:
     post:
       tags: [Auth]
-      summary: Đăng nhập
+      summary: Đăng nhập (hỗ trợ preferredRole & selectRolePrompt)
       requestBody:
         required: true
         content:
@@ -121,11 +146,35 @@ paths:
               type: object
               required: [email, password]
               properties:
-                email: { type: string, example: customer@food.local }
+                email: { type: string, example: owner-customer@food.local }
                 password: { type: string, example: '123456' }
+                preferredRole: { type: string, enum: [customer, restaurant_owner, shipper, admin] }
+                selectRolePrompt: { type: boolean }
+      responses:
+        '200': { description: OK hoặc requiresRoleSelection=true }
+        '401': { description: Sai thông tin đăng nhập }
+  /auth/select-role:
+    post:
+      tags: [Auth]
+      summary: Chọn vai trò sau bước đăng nhập (hoặc kích hoạt nhanh vai trò thứ 2 tương thích)
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } } }
-        '401': { description: Sai thông tin đăng nhập }
+  /auth/switch-role:
+    post:
+      tags: [Auth]
+      summary: Chuyển đổi vai trò tức thì trong cùng Tài khoản gốc
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [customer, restaurant_owner, shipper, admin] }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } } }
   /auth/forgot-password:
     post:
       tags: [Auth]
@@ -262,6 +311,30 @@ paths:
       responses:
         '200': { description: OK }
         '403': { description: Không có quyền }
+  /users/me/roles:
+    get:
+      tags: [Users]
+      summary: Danh sách hồ sơ vai trò (Role Profiles) của tài khoản
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+    post:
+      tags: [Users]
+      summary: Kích hoạt thêm vai trò thứ 2 tương thích cho tài khoản hiện tại
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Created }
+        '409': { description: Trùng vai trò hoặc xung đột Chủ quán / Shipper }
+  /users/{id}/roles/{role}/status:
+    patch:
+      tags: [Users]
+      summary: Khoá / mở khoá riêng từng hồ sơ vai trò (admin)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+        - { in: path, name: role, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK }
   /users/{id}/status:
     patch:
       tags: [Users]

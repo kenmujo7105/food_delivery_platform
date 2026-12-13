@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Banknote,
@@ -19,9 +19,12 @@ import { DeliveryStatusBadge, OrderStatusBadge } from '@/components/common/Statu
 import { Button, Card, EmptyState, ErrorState, Modal, Skeleton } from '@/components/ui/primitives';
 import { api } from '@/lib/api-client';
 import { cn, formatDateTime, formatVnd, shortId } from '@/lib/format';
-import { buildGoogleMapsDirectionsUrl, buildGoogleMapsPlaceUrl } from '@/lib/google-maps';
+import { buildGoogleMapsDirectionsUrl, buildGoogleMapsPlaceUrl } from '@/lib/maps';
 import { useAuthStore } from '@/stores/auth.store';
 import type { Delivery, DeliveryStatus } from '@/types/api';
+import { ShipperTrackingPanel } from './ShipperTrackingPanel';
+import { useGpsTracker } from './useGpsTracker';
+import { useRouteSimulator } from './useRouteSimulator';
 
 export function ShipperDeliveriesPage() {
   const user = useAuthStore((s) => s.user);
@@ -36,6 +39,62 @@ export function ShipperDeliveriesPage() {
     refetchIntervalInBackground: false,
   });
 
+  const { data: deliveryConfig } = useQuery({
+    queryKey: ['delivery-config'],
+    queryFn: api.getDeliveryConfig,
+    staleTime: 60_000,
+  });
+
+  const simulator = useRouteSimulator({
+    tickMs: deliveryConfig?.simulateTickMs ?? 1000,
+    steps: deliveryConfig?.simulateSteps ?? 20,
+    onArrived: () => {
+      toast.success('Đã tới đúng vị trí nhà khách! Bạn có thể bấm "Giao thành công" ngay bây giờ.');
+      qc.invalidateQueries({ queryKey: ['deliveries'] });
+      qc.invalidateQueries({ queryKey: ['delivery-track'] });
+    },
+    onError: (msg) => toast.error(msg),
+  });
+
+  const gps = useGpsTracker({
+    throttleMs: 3000,
+    onError: (msg) => toast.error(msg),
+  });
+
+  // Tự động dừng giả lập / GPS nếu đơn không còn ở trạng thái delivering
+  useEffect(() => {
+    if (simulator.activeDeliveryId) {
+      const current = deliveries.find((d) => d.id === simulator.activeDeliveryId);
+      if (current && current.status !== 'delivering') {
+        simulator.stop();
+      }
+    }
+    if (gps.activeDeliveryId) {
+      const current = deliveries.find((d) => d.id === gps.activeDeliveryId);
+      if (current && current.status !== 'delivering') {
+        gps.stop();
+      }
+    }
+  }, [deliveries, simulator, gps]);
+
+  function handleToggleSimulate(deliveryId: number) {
+    if (gps.active) gps.stop();
+    void simulator.start(deliveryId);
+  }
+
+  function handleToggleGps(deliveryId: number) {
+    if (gps.active && gps.activeDeliveryId === deliveryId) {
+      gps.stop();
+      toast.info('Đã dừng phát vị trí GPS.');
+      return;
+    }
+    if (simulator.status === 'running' || simulator.status === 'paused') {
+      simulator.stop();
+    }
+    gps.start(deliveryId);
+    toast.success('Đã bật phát GPS thực cho chuyến giao hàng.');
+  }
+
   const { data: inspectedOrder, isLoading: loadingOrder } = useQuery({
     queryKey: ['order', inspectOrderId],
     queryFn: () => api.getOrder(inspectOrderId!),
@@ -47,10 +106,15 @@ export function ShipperDeliveriesPage() {
       api.updateDeliveryStatus(id, status),
     onSuccess: (updated) => {
       qc.invalidateQueries({ queryKey: ['deliveries'] });
+      qc.invalidateQueries({ queryKey: ['delivery-track', updated.order_id] });
+      if (updated.status === 'delivered' || updated.status === 'failed') {
+        if (simulator.activeDeliveryId === updated.id) simulator.stop();
+        if (gps.activeDeliveryId === updated.id) gps.stop();
+      }
       const labels: Record<DeliveryStatus, string> = {
         pending: 'Chờ nhận',
         picking_up: 'Đã nhận đơn! Hãy tới quán lấy món.',
-        delivering: 'Đã lấy món! Bắt đầu giao tới khách (Saga cập nhật order -> delivering).',
+        delivering: 'Đã lấy món! Hệ thống đã sẵn sàng lộ trình Quán → Khách để theo dõi vị trí.',
         delivered: 'Giao thành công! Saga đã hoàn tất đơn và thu COD (nếu có).',
         failed: 'Đã báo giao hàng thất bại.',
       };
@@ -93,16 +157,20 @@ export function ShipperDeliveriesPage() {
       );
     }
     if (d.status === 'delivering') {
+      const arrivedNow =
+        (simulator.activeDeliveryId === d.id && simulator.withinGeofence) ||
+        (gps.activeDeliveryId === d.id && gps.withinGeofence);
       return (
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
             variant="success"
+            className={cn(arrivedNow && 'ring-2 ring-emerald-400 ring-offset-1')}
             loading={updateStatus.isPending}
             onClick={() => updateStatus.mutate({ id: d.id, status: 'delivered' })}
           >
             <CheckCircle2 className="h-4 w-4" />
-            Giao thành công
+            {arrivedNow ? 'Giao thành công (Đã tới nơi)' : 'Giao thành công'}
           </Button>
           <Button
             size="sm"
@@ -286,6 +354,18 @@ export function ShipperDeliveriesPage() {
                       )}
                     </div>
                   </div>
+
+                  {/* Bản đồ theo dõi trực tiếp + GPS / Giả lập lộ trình khi đang giao */}
+                  {d.status === 'delivering' && (d.shipper_id === user?.id || user?.role === 'admin') && (
+                    <ShipperTrackingPanel
+                      delivery={d}
+                      config={deliveryConfig}
+                      simulator={simulator}
+                      gps={gps}
+                      onToggleSimulate={handleToggleSimulate}
+                      onToggleGps={handleToggleGps}
+                    />
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-100">

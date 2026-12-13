@@ -1,32 +1,43 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowLeftRight,
   CheckCircle2,
+  ChefHat,
   Edit2,
   ExternalLink,
   KeyRound,
+  Layers,
+  Lock,
   MapPin,
   Plus,
+  PlusCircle,
   Save,
+  ShoppingBag,
   Star,
   Trash2,
+  Truck,
   User as UserIcon,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { getConflictNotice } from '@/components/common/AccountRoleSwitcher';
 import { RoleBadge } from '@/components/common/StatusBadge';
-import { GoogleMapAddressPicker } from '@/components/maps/GoogleMapAddressPicker';
+import { MapAddressPicker } from '@/components/maps/MapAddressPicker';
 import { Button, Card, Input, Modal, PasswordInput } from '@/components/ui/primitives';
+import { ROLE_META } from '@/constants/status-meta';
 import { api } from '@/lib/api-client';
 import { cn, formatDateTime } from '@/lib/format';
-import { buildGoogleMapsPlaceUrl } from '@/lib/google-maps';
+import { buildGoogleMapsPlaceUrl } from '@/lib/maps';
 import { validateRealVnPhone } from '@/lib/phone';
 import { useAuthStore } from '@/stores/auth.store';
-import type { MapAddressInput, UserAddress } from '@/types/api';
+import type { MapAddressInput, RoleProfile, SelfServiceRole, UserAddress, UserRole } from '@/types/api';
 
 export function ProfilePage() {
   const storeUser = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
+  const setSession = useAuthStore((s) => s.setSession);
+  const navigate = useNavigate();
   const qc = useQueryClient();
 
   const { data: me } = useQuery({
@@ -53,6 +64,12 @@ export function ProfilePage() {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+
+  // Role Profile modal state
+  const [editingRoleProfile, setEditingRoleProfile] = useState<RoleProfile | null>(null);
+  const [roleDisplayName, setRoleDisplayName] = useState('');
+  const [roleMetaField, setRoleMetaField] = useState('');
+  const [activatingRole, setActivatingRole] = useState<SelfServiceRole | null>(null);
 
   useEffect(() => {
     if (me) {
@@ -100,7 +117,7 @@ export function ProfilePage() {
       setAddressModalOpen(false);
       setEditingAddress(null);
       setDraftAddress(null);
-      toast.success(editingAddress ? 'Đã cập nhật địa chỉ Google Maps' : 'Đã thêm địa chỉ mới');
+      toast.success(editingAddress ? 'Đã cập nhật địa chỉ' : 'Đã thêm địa chỉ mới');
     },
     onError: (err: any) => toast.error(err?.message || 'Không thể lưu địa chỉ'),
   });
@@ -146,6 +163,86 @@ export function ProfilePage() {
     },
     onError: (err: any) => toast.error(err?.message || 'Không thể cập nhật mật khẩu'),
   });
+
+  const switchRoleMutation = useMutation({
+    mutationFn: (role: UserRole) => api.switchRole(role),
+    onSuccess: (res) => {
+      setSession(res.accessToken, res.user);
+      qc.clear();
+      toast.success(`Đã chuyển sang vai trò ${ROLE_META[res.user.role].label}`);
+      navigate(ROLE_META[res.user.role].homePath);
+    },
+    onError: (err: any) => toast.error(err?.message || 'Không thể chuyển vai trò'),
+  });
+
+  const addRoleMutation = useMutation({
+    mutationFn: (role: SelfServiceRole) =>
+      api.addMyRole({
+        role,
+        displayName: activeUser?.fullName || undefined,
+        switchImmediately: true,
+      }),
+    onSuccess: (res, role) => {
+      if (res.accessToken) {
+        setSession(res.accessToken, res.user);
+      } else {
+        setUser(res.user);
+      }
+      qc.clear();
+      setActivatingRole(null);
+      toast.success(`Đã kích hoạt & chuyển sang vai trò ${ROLE_META[role].label}!`);
+      navigate(ROLE_META[role].homePath);
+    },
+    onError: (err: any) => {
+      setActivatingRole(null);
+      toast.error(err?.message || 'Không thể kích hoạt thêm vai trò');
+    },
+  });
+
+  const setDefaultRoleMutation = useMutation({
+    mutationFn: (role: UserRole) => api.setDefaultRole(role),
+    onSuccess: (res) => {
+      setUser(res.user);
+      qc.setQueryData(['me'], res.user);
+      toast.success(`Đã đặt ${ROLE_META[res.profile.role].label} làm vai trò mặc định`);
+    },
+    onError: (err: any) => toast.error(err?.message || 'Không thể đặt vai trò mặc định'),
+  });
+
+  const updateRoleProfileMutation = useMutation({
+    mutationFn: () => {
+      if (!editingRoleProfile) throw new Error('Không tìm thấy hồ sơ vai trò');
+      const metadata: Record<string, unknown> = {};
+      if (editingRoleProfile.role === 'restaurant_owner') {
+        metadata.businessName = roleMetaField.trim();
+      } else if (editingRoleProfile.role === 'shipper') {
+        metadata.licensePlate = roleMetaField.trim();
+      }
+      return api.updateMyRoleProfile(editingRoleProfile.role, {
+        displayName: roleDisplayName.trim() || undefined,
+        ...(Object.keys(metadata).length ? { metadata } : {}),
+      });
+    },
+    onSuccess: (res) => {
+      setUser(res.user);
+      qc.setQueryData(['me'], res.user);
+      setEditingRoleProfile(null);
+      toast.success('Đã cập nhật hồ sơ vai trò');
+    },
+    onError: (err: any) => toast.error(err?.message || 'Không thể cập nhật hồ sơ vai trò'),
+  });
+
+  function openEditRoleProfile(profile: RoleProfile) {
+    setEditingRoleProfile(profile);
+    setRoleDisplayName(profile.displayName || activeUser?.fullName || '');
+    if (profile.role === 'restaurant_owner') {
+      setRoleMetaField(String(profile.metadata?.businessName || ''));
+    } else if (profile.role === 'shipper') {
+      setRoleMetaField(String(profile.metadata?.licensePlate || ''));
+    } else {
+      setRoleMetaField('');
+    }
+  }
 
   function openAddAddress() {
     setEditingAddress(null);
@@ -210,7 +307,7 @@ export function ProfilePage() {
       <div>
         <h1 className="text-2xl font-extrabold text-gray-900">Hồ sơ tài khoản</h1>
         <p className="text-xs text-gray-500 mt-1">
-          Quản lý thông tin liên hệ, sổ địa chỉ Google Maps và bảo mật tài khoản.
+          Quản lý thông tin liên hệ, sổ địa chỉ bản đồ và bảo mật tài khoản.
         </p>
       </div>
 
@@ -247,6 +344,148 @@ export function ProfilePage() {
         <div className="text-left sm:text-right">
           <p className="text-[10px] uppercase font-semibold text-gray-400">User ID</p>
           <p className="text-xs font-mono text-gray-600">{activeUser?.id}</p>
+        </div>
+      </Card>
+
+      {/* Role Profiles Section (1 Account — max 2 compatible roles) */}
+      <Card className="p-6 space-y-4">
+        <div>
+          <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
+            <Layers className="h-4 w-4 text-[#EE4D2D]" />
+            Hồ sơ vai trò trên tài khoản gốc
+          </h3>
+          <p className="text-[11px] text-gray-500 mt-0.5">
+            Mỗi email được sở hữu tối đa 2 vai trò tương thích (<strong>Khách hàng + Chủ quán</strong> hoặc{' '}
+            <strong>Khách hàng + Shipper</strong>). Không thể kết hợp Chủ quán và Shipper trên cùng 1 tài khoản.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {(
+            [
+              { value: 'customer', label: 'Khách hàng', icon: <ShoppingBag className="h-4 w-4" /> },
+              { value: 'restaurant_owner', label: 'Chủ quán', icon: <ChefHat className="h-4 w-4" /> },
+              { value: 'shipper', label: 'Shipper', icon: <Truck className="h-4 w-4" /> },
+            ] as { value: SelfServiceRole; label: string; icon: React.ReactNode }[]
+          ).map((item) => {
+            const profiles = activeUser?.roleProfiles || [];
+            const ownedRoles = profiles.map((p) => p.role);
+            const profile = profiles.find((p) => p.role === item.value);
+            const isCurrent = activeUser?.role === item.value;
+            const conflict = !profile ? getConflictNotice(ownedRoles, item.value) : null;
+            const canAdd =
+              !profile &&
+              !conflict &&
+              (activeUser?.availableRolesToAdd?.includes(item.value) ?? ownedRoles.length < 2);
+
+            return (
+              <div
+                key={item.value}
+                className={cn(
+                  'rounded-2xl border p-4 flex flex-col justify-between gap-3 transition',
+                  isCurrent
+                    ? 'border-[#EE4D2D] bg-[#FFF1EE]/40'
+                    : profile
+                      ? 'border-gray-200 bg-white'
+                      : conflict
+                        ? 'border-gray-200 bg-gray-50 opacity-70'
+                        : 'border-dashed border-gray-300 bg-gray-50/50',
+                )}
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-gray-900">
+                      {item.icon}
+                      {item.label}
+                    </span>
+                    {isCurrent ? (
+                      <span className="px-2 py-0.5 rounded-full bg-[#EE4D2D] text-white text-[10px] font-bold">
+                        Đang dùng
+                      </span>
+                    ) : profile ? (
+                      <span
+                        className={cn(
+                          'px-2 py-0.5 rounded-full text-[10px] font-bold',
+                          profile.status === 'active'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-red-50 text-red-700 border border-red-200',
+                        )}
+                      >
+                        {profile.status === 'active' ? 'Đã kích hoạt' : 'Tạm khoá'}
+                      </span>
+                    ) : conflict ? (
+                      <Lock className="h-3.5 w-3.5 text-gray-400" />
+                    ) : null}
+                  </div>
+
+                  {profile ? (
+                    <div className="space-y-0.5 text-[11px] text-gray-600">
+                      <p className="font-semibold text-gray-800 truncate">{profile.displayName}</p>
+                      {item.value === 'restaurant_owner' && Boolean(profile.metadata?.businessName) && (
+                        <p className="truncate">Thương hiệu: {String(profile.metadata.businessName)}</p>
+                      )}
+                      {item.value === 'shipper' && Boolean(profile.metadata?.licensePlate) && (
+                        <p className="truncate">Biển số: {String(profile.metadata.licensePlate)}</p>
+                      )}
+                      {profile.isDefault && (
+                        <p className="text-[10px] font-bold text-[#EE4D2D]">★ Vai trò mặc định</p>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-gray-500">
+                      {conflict || 'Chưa kích hoạt. Có thể bật ngay trên cùng email này.'}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-gray-100">
+                  {profile ? (
+                    <>
+                      {!isCurrent && profile.status === 'active' && (
+                        <Button
+                          size="xs"
+                          loading={switchRoleMutation.isPending}
+                          onClick={() => switchRoleMutation.mutate(profile.role)}
+                        >
+                          <ArrowLeftRight className="h-3 w-3" />
+                          Chuyển sang
+                        </Button>
+                      )}
+                      {!profile.isDefault && profile.status === 'active' && (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          loading={setDefaultRoleMutation.isPending}
+                          onClick={() => setDefaultRoleMutation.mutate(profile.role)}
+                        >
+                          Mặc định
+                        </Button>
+                      )}
+                      <Button size="xs" variant="outline" onClick={() => openEditRoleProfile(profile)}>
+                        <Edit2 className="h-3 w-3" />
+                        Sửa
+                      </Button>
+                    </>
+                  ) : canAdd ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      loading={activatingRole === item.value && addRoleMutation.isPending}
+                      onClick={() => {
+                        setActivatingRole(item.value);
+                        addRoleMutation.mutate(item.value);
+                      }}
+                    >
+                      <PlusCircle className="h-3.5 w-3.5" />
+                      Kích hoạt ngay
+                    </Button>
+                  ) : (
+                    <span className="text-[11px] text-gray-400">Không khả dụng</span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </Card>
 
@@ -296,7 +535,7 @@ export function ProfilePage() {
           <div>
             <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
               <MapPin className="h-4 w-4 text-[#EE4D2D]" />
-              Sổ địa chỉ (Google Maps)
+              Sổ địa chỉ của tôi
             </h3>
             <p className="text-[11px] text-gray-500 mt-0.5">
               Mỗi tài khoản phải giữ tối thiểu 1 địa chỉ. Bạn có thể thêm nhiều địa chỉ và đổi vị trí bất cứ lúc nào.
@@ -314,7 +553,7 @@ export function ProfilePage() {
           <div className="rounded-xl border border-dashed border-gray-300 p-5 text-center space-y-2">
             <p className="text-xs text-gray-600">Chưa có địa chỉ nào được lưu.</p>
             <Button size="sm" onClick={openAddAddress}>
-              Chọn địa chỉ trên Google Maps
+              Chọn địa chỉ trên bản đồ
             </Button>
           </div>
         ) : (
@@ -445,15 +684,15 @@ export function ProfilePage() {
       <Modal
         open={addressModalOpen}
         onClose={() => setAddressModalOpen(false)}
-        title={editingAddress ? 'Đổi / Chỉnh sửa địa chỉ trên Google Maps' : 'Thêm địa chỉ mới từ Google Maps'}
-        description="Tìm kiếm địa chỉ hoặc kéo ghim trên bản đồ Google Maps để định vị chính xác."
+        title={editingAddress ? 'Đổi / Chỉnh sửa địa chỉ trên bản đồ' : 'Thêm địa chỉ mới từ bản đồ'}
+        description="Tìm kiếm địa chỉ hoặc chạm / kéo ghim trên bản đồ OpenStreetMap để định vị chính xác."
         size="lg"
       >
         <form onSubmit={onSaveAddress} className="space-y-4">
-          <GoogleMapAddressPicker
+          <MapAddressPicker
             value={draftAddress}
             onChange={setDraftAddress}
-            title="Chọn vị trí trên Google Maps"
+            title="Chọn vị trí trên bản đồ"
             required
           />
 
@@ -476,6 +715,58 @@ export function ProfilePage() {
             <Button type="submit" loading={saveAddressMutation.isPending} disabled={!draftAddress}>
               <Save className="h-4 w-4" />
               {editingAddress ? 'Lưu địa chỉ mới' : 'Thêm vào sổ địa chỉ'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Role Profile Modal */}
+      <Modal
+        open={Boolean(editingRoleProfile)}
+        onClose={() => setEditingRoleProfile(null)}
+        title={
+          editingRoleProfile
+            ? `Chỉnh sửa hồ sơ ${ROLE_META[editingRoleProfile.role].label}`
+            : 'Chỉnh sửa hồ sơ vai trò'
+        }
+        description="Thông tin này chỉ áp dụng cho hồ sơ vai trò đang chọn, không ảnh hưởng các vai trò khác."
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            updateRoleProfileMutation.mutate();
+          }}
+          className="space-y-4"
+        >
+          <Input
+            label="Tên hiển thị của vai trò"
+            value={roleDisplayName}
+            onChange={(e) => setRoleDisplayName(e.target.value)}
+            required
+          />
+          {editingRoleProfile?.role === 'restaurant_owner' && (
+            <Input
+              label="Tên thương hiệu / Cửa hàng"
+              value={roleMetaField}
+              onChange={(e) => setRoleMetaField(e.target.value)}
+              placeholder="VD: Bếp Phở Gia Truyền"
+            />
+          )}
+          {editingRoleProfile?.role === 'shipper' && (
+            <Input
+              label="Biển số xe giao hàng"
+              value={roleMetaField}
+              onChange={(e) => setRoleMetaField(e.target.value)}
+              placeholder="VD: 59X1-678.90"
+            />
+          )}
+          <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
+            <Button type="button" variant="outline" onClick={() => setEditingRoleProfile(null)}>
+              Huỷ
+            </Button>
+            <Button type="submit" loading={updateRoleProfileMutation.isPending}>
+              <Save className="h-4 w-4" />
+              Lưu hồ sơ vai trò
             </Button>
           </div>
         </form>

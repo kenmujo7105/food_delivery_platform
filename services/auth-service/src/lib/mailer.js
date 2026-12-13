@@ -26,14 +26,23 @@ function getTransporter() {
 async function sendOtpEmail({ to, code, purpose, ttlSeconds }) {
   const minutes = Math.max(1, Math.round(ttlSeconds / 60));
   const isRegister = purpose === 'register';
+  const isAddRole = purpose === 'add_role';
   const subject = isRegister
     ? `[FoodFast] Mã OTP xác nhận đăng ký: ${code}`
-    : `[FoodFast] Mã OTP đặt lại mật khẩu: ${code}`;
+    : isAddRole
+      ? `[FoodFast] Mã OTP kích hoạt thêm vai trò: ${code}`
+      : `[FoodFast] Mã OTP đặt lại mật khẩu: ${code}`;
 
-  const title = isRegister ? 'Xác nhận đăng ký tài khoản FoodFast' : 'Yêu cầu đặt lại mật khẩu FoodFast';
+  const title = isRegister
+    ? 'Xác nhận đăng ký tài khoản FoodFast'
+    : isAddRole
+      ? 'Xác nhận kích hoạt thêm vai trò trên FoodFast'
+      : 'Yêu cầu đặt lại mật khẩu FoodFast';
   const intro = isRegister
     ? 'Cảm ơn bạn đã đăng ký FoodFast. Vui lòng nhập mã OTP dưới đây để hoàn tất kích hoạt tài khoản:'
-    : 'Chúng tôi nhận được yêu cầu đặt lại mật khẩu cho tài khoản của bạn. Vui lòng nhập mã OTP dưới đây:';
+    : isAddRole
+      ? 'Bạn đang đăng ký thêm vai trò mới trên tài khoản FoodFast hiện có. Vui lòng nhập mã OTP dưới đây để xác nhận:'
+      : 'Chúng tôi nhận được yêu cầu đặt lại mật khẩu cho tài khoản của bạn. Vui lòng nhập mã OTP dưới đây:';
 
   const html = `
     <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 14px; background: #ffffff;">
@@ -50,7 +59,8 @@ async function sendOtpEmail({ to, code, purpose, ttlSeconds }) {
     </div>
   `;
 
-  const mailer = getTransporter();
+  const isLocalTestEmail = process.env.NODE_ENV !== 'production' && /@[^@]+\.local$/i.test(String(to || '').trim());
+  const mailer = isLocalTestEmail ? null : getTransporter();
   if (!mailer) {
     console.log(`\n[OTP][DEV MODE] purpose=${purpose} to=${to} code=${code} (expires in ${minutes}m)\n`);
     return { deliveryMode: 'dev' };

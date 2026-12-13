@@ -3,10 +3,17 @@ import type {
   AuthPublicConfig,
   AuthResponse,
   Delivery,
+  DeliveryLocationUpdateResponse,
+  DeliveryRouteResponse,
   DeliveryStatus,
+  DeliveryTracking,
+  DeliveryTrackingConfig,
+  LocationSource,
   GoogleAuthResponse,
   HealthResponse,
+  LoginResponse,
   MapAddressInput,
+  MapSearchResult,
   MenuItem,
   NotificationItem,
   Order,
@@ -18,6 +25,9 @@ import type {
   PaymentRecordStatus,
   Restaurant,
   RestaurantStatus,
+  RoleProfile,
+  RoleProfileStatus,
+  SelfServiceRole,
   User,
   UserAddress,
   UserRole,
@@ -131,11 +141,47 @@ export const api = {
   // ───────────── Auth & Users ─────────────
   authConfig: () => request<AuthPublicConfig>('/api/auth/config', { auth: false, timeoutMs: 5000 }),
 
-  login: (email: string, password: string) =>
-    request<AuthResponse>('/api/auth/login', {
-      method: 'POST',
-      body: { email, password },
+  // ───────────── OpenStreetMap Geocoding Proxy ─────────────
+  searchMapAddress: (q: string, limit = 6) =>
+    request<MapSearchResult[]>(`/api/maps/search${buildQuery({ q, limit })}`, {
       auth: false,
+      timeoutMs: 10000,
+    }),
+
+  reverseMapAddress: (lat: number, lng: number) =>
+    request<{ placeId: string | null; formattedAddress: string; latitude: number; longitude: number }>(
+      `/api/maps/reverse${buildQuery({ lat, lng })}`,
+      { auth: false, timeoutMs: 10000 },
+    ),
+
+  login: (
+    email: string,
+    password: string,
+    options?: { preferredRole?: UserRole; selectRolePrompt?: boolean },
+  ) =>
+    request<LoginResponse>('/api/auth/login', {
+      method: 'POST',
+      body: { email, password, ...(options || {}) },
+      auth: false,
+    }),
+
+  selectRole: (payload: {
+    roleSelectionToken: string;
+    role: UserRole;
+    activateIfMissing?: boolean;
+    displayName?: string;
+    metadata?: Record<string, unknown>;
+  }) =>
+    request<AuthResponse>('/api/auth/select-role', {
+      method: 'POST',
+      body: payload,
+      auth: false,
+    }),
+
+  switchRole: (role: UserRole) =>
+    request<AuthResponse>('/api/auth/switch-role', {
+      method: 'POST',
+      body: { role },
     }),
 
   sendRegisterOtp: (payload: {
@@ -144,7 +190,8 @@ export const api = {
     fullName: string;
     phone: string;
     address: MapAddressInput;
-    role?: 'customer' | 'restaurant_owner' | 'shipper';
+    role?: SelfServiceRole;
+    roles?: SelfServiceRole[];
   }) =>
     request<OtpSentResponse>('/api/auth/register/send-otp', {
       method: 'POST',
@@ -158,10 +205,26 @@ export const api = {
     fullName: string;
     phone: string;
     address: MapAddressInput;
-    role?: 'customer' | 'restaurant_owner' | 'shipper';
+    role?: SelfServiceRole;
+    roles?: SelfServiceRole[];
     otp: string;
   }) =>
     request<AuthResponse>('/api/auth/register', {
+      method: 'POST',
+      body: payload,
+      auth: false,
+    }),
+
+  addRoleToExistingAccount: (payload: {
+    email: string;
+    password?: string;
+    role?: SelfServiceRole;
+    roles?: SelfServiceRole[];
+    otp: string;
+    displayName?: string;
+    metadata?: Record<string, unknown>;
+  }) =>
+    request<AuthResponse>('/api/auth/register/add-role', {
       method: 'POST',
       body: payload,
       auth: false,
@@ -188,10 +251,19 @@ export const api = {
       auth: false,
     }),
 
-  googleAuth: (credential: string, role?: 'customer' | 'restaurant_owner' | 'shipper') =>
+  googleAuth: (
+    credential: string,
+    options?: {
+      role?: SelfServiceRole;
+      roles?: SelfServiceRole[];
+      intent?: 'login' | 'register';
+      preferredRole?: UserRole;
+      selectRolePrompt?: boolean;
+    },
+  ) =>
     request<GoogleAuthResponse>('/api/auth/google', {
       method: 'POST',
-      body: { credential, ...(role ? { role } : {}) },
+      body: { credential, ...(options || {}) },
       auth: false,
     }),
 
@@ -200,7 +272,8 @@ export const api = {
     fullName: string;
     phone: string;
     address: MapAddressInput;
-    role?: 'customer' | 'restaurant_owner' | 'shipper';
+    role?: SelfServiceRole;
+    roles?: SelfServiceRole[];
   }) =>
     request<AuthResponse>('/api/auth/google/complete', {
       method: 'POST',
@@ -209,6 +282,45 @@ export const api = {
     }),
 
   me: () => request<User>('/api/users/me'),
+
+  listMyRoles: () =>
+    request<{
+      activeRole: UserRole;
+      defaultRole: UserRole;
+      roles: UserRole[];
+      roleProfiles: RoleProfile[];
+      availableRolesToAdd: SelfServiceRole[];
+    }>('/api/users/me/roles'),
+
+  addMyRole: (payload: {
+    role: SelfServiceRole;
+    displayName?: string;
+    contactPhone?: string;
+    metadata?: Record<string, unknown>;
+    makeDefault?: boolean;
+    switchImmediately?: boolean;
+  }) =>
+    request<{
+      profile: RoleProfile;
+      roleProfiles: RoleProfile[];
+      availableRolesToAdd: SelfServiceRole[];
+      user: User;
+      accessToken?: string;
+    }>('/api/users/me/roles', { method: 'POST', body: payload }),
+
+  updateMyRoleProfile: (
+    role: UserRole,
+    payload: { displayName?: string; contactPhone?: string; metadata?: Record<string, unknown> },
+  ) =>
+    request<{ profile: RoleProfile; user: User }>(`/api/users/me/roles/${role}`, {
+      method: 'PATCH',
+      body: payload,
+    }),
+
+  setDefaultRole: (role: UserRole) =>
+    request<{ profile: RoleProfile; user: User }>(`/api/users/me/roles/${role}/default`, {
+      method: 'PATCH',
+    }),
 
   updateProfile: (payload: { fullName?: string; phone?: string; address?: string }) =>
     request<User>('/api/users/me', { method: 'PUT', body: payload }),
@@ -235,6 +347,9 @@ export const api = {
 
   setUserStatus: (id: string, isActive: boolean) =>
     request<User>(`/api/users/${id}/status`, { method: 'PATCH', body: { isActive } }),
+
+  setUserRoleStatus: (id: string, role: UserRole, status: RoleProfileStatus) =>
+    request<User>(`/api/users/${id}/roles/${role}/status`, { method: 'PATCH', body: { status } }),
 
   // ───────────── Restaurants & Menu ─────────────
   listRestaurants: (params?: {
@@ -380,6 +495,22 @@ export const api = {
 
   updateDeliveryStatus: (id: number, status: DeliveryStatus) =>
     request<Delivery>(`/api/deliveries/${id}/status`, { method: 'PATCH', body: { status } }),
+
+  getDeliveryConfig: () => request<DeliveryTrackingConfig>('/api/deliveries/config'),
+
+  getDeliveryRoute: (id: number) => request<DeliveryRouteResponse>(`/api/deliveries/${id}/route`),
+
+  postShipperLocation: (
+    id: number,
+    body: { lat: number; lng: number; heading?: number | null; source?: LocationSource },
+  ) =>
+    request<DeliveryLocationUpdateResponse>(`/api/deliveries/${id}/location`, {
+      method: 'POST',
+      body,
+    }),
+
+  trackOrderDelivery: (orderId: string) =>
+    request<DeliveryTracking>(`/api/deliveries/track/${orderId}`),
 
   // ───────────── Notifications ─────────────
   listNotifications: () => request<NotificationItem[]>('/api/notifications'),

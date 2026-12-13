@@ -69,6 +69,7 @@ services:
       <<: *service-env
       PORT: 8080
       JWT_SECRET: ${JWT_SECRET:-dev_secret_change_me}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-600}
       AUTH_SERVICE_URL: http://auth-service:3001
       RESTAURANT_SERVICE_URL: http://restaurant-service:3002
       ORDER_SERVICE_URL: http://order-service:3003
@@ -92,7 +93,6 @@ services:
       JWT_SECRET: ${JWT_SECRET:-dev_secret_change_me}
       JWT_EXPIRES_IN: 1d
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
-      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_SECURE: ${SMTP_SECURE:-false}
@@ -136,6 +136,7 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/order_db
       RABBITMQ_URL: *rabbitmq-url
       RESTAURANT_SERVICE_URL: http://restaurant-service:3002
+      ALLOW_SELF_ORDER: ${ALLOW_SELF_ORDER:-false}
     ports:
       - "3003:3003"
     depends_on:
@@ -178,6 +179,13 @@ services:
       DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       DB_NAME: delivery_db
       RABBITMQ_URL: *rabbitmq-url
+      ALLOW_SELF_DELIVERY: ${ALLOW_SELF_DELIVERY:-false}
+      DEMO_MODE: ${DEMO_MODE:-true}
+      ENFORCE_GEOFENCE: ${ENFORCE_GEOFENCE:-false}
+      GEOFENCE_METERS: ${GEOFENCE_METERS:-150}
+      SIMULATE_TICK_MS: ${SIMULATE_TICK_MS:-1000}
+      SIMULATE_STEPS: ${SIMULATE_STEPS:-20}
+      OSRM_URL: ${OSRM_URL:-https://router.project-osrm.org}
     ports:
       - "3005:3005"
     depends_on:

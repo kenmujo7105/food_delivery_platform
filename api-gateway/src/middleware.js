@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const config = require('./config');
 const { publicRoutes } = require('./routes');
 
-const IDENTITY_HEADERS = ['x-user-id', 'x-user-role', 'x-user-email'];
+const IDENTITY_HEADERS = ['x-user-id', 'x-user-role', 'x-user-email', 'x-user-profile-id', 'x-user-roles'];
 
 /** Gắn mã định danh cho mỗi request để truy vết log xuyên suốt các service. */
 function requestId(req, res, next) {
@@ -37,6 +37,12 @@ function authenticate(req, res, next) {
     req.headers['x-user-id'] = payload.sub;
     req.headers['x-user-role'] = payload.role;
     req.headers['x-user-email'] = payload.email;
+    if (payload.profileId) {
+      req.headers['x-user-profile-id'] = String(payload.profileId);
+    }
+    req.headers['x-user-roles'] = Array.isArray(payload.roles)
+      ? payload.roles.join(',')
+      : String(payload.role || '');
     next();
   } catch (err) {
     res.status(401).json({ error: { message: err.name === 'TokenExpiredError' ? 'Token expired' : 'Invalid token' } });

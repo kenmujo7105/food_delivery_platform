@@ -11,6 +11,7 @@ import {
   UtensilsCrossed,
   Wallet,
 } from 'lucide-react';
+import { AccountRoleSwitcher } from '@/components/common/AccountRoleSwitcher';
 import { DemoRoleSwitcher } from '@/components/common/DemoRoleSwitcher';
 import { CartDrawer } from '@/components/common/CartDrawer';
 import { NotificationBell } from '@/components/notifications/NotificationBell';
@@ -113,6 +114,7 @@ export function StorefrontLayout() {
 
           {/* Right actions */}
           <div className="flex items-center gap-2">
+            {user && <AccountRoleSwitcher />}
             <DemoRoleSwitcher />
 
             {user?.role === 'customer' && (

@@ -4,11 +4,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Edit2, ExternalLink, MapPin, Plus, Store, Utensils } from 'lucide-react';
 import { toast } from 'sonner';
 import { RestaurantStatusBadge } from '@/components/common/StatusBadge';
-import { GoogleMapAddressPicker } from '@/components/maps/GoogleMapAddressPicker';
+import { MapAddressPicker } from '@/components/maps/MapAddressPicker';
 import { Button, Card, EmptyState, ErrorState, Input, Modal, Skeleton, Switch, Textarea } from '@/components/ui/primitives';
 import { api } from '@/lib/api-client';
 import { formatVnd } from '@/lib/format';
-import { buildGoogleMapsPlaceUrl } from '@/lib/google-maps';
+import { buildGoogleMapsPlaceUrl } from '@/lib/maps';
 import { FALLBACK_FOOD_IMAGE, resolveRestaurantMedia } from '@/lib/media';
 import type { MapAddressInput, Restaurant } from '@/types/api';
 
@@ -132,7 +132,7 @@ export function OwnerRestaurantsPage() {
       return;
     }
     if (!mapAddress || mapAddress.formattedAddress.trim().length < 5) {
-      toast.error('Vui lòng chọn địa chỉ quán trên Google Maps');
+      toast.error('Vui lòng chọn địa chỉ quán trên bản đồ');
       return;
     }
     if (form.phone && !/^[0-9+]{9,15}$/.test(form.phone.trim())) {
@@ -270,8 +270,8 @@ export function OwnerRestaurantsPage() {
             onChange={(e) => setForm({ ...form, description: e.target.value })}
             placeholder="Giới thiệu ngắn về món đặc trưng..."
           />
-          <GoogleMapAddressPicker
-            title="Địa chỉ nhà hàng trên Google Maps"
+          <MapAddressPicker
+            title="Địa chỉ nhà hàng trên bản đồ"
             value={mapAddress}
             onChange={(next) => {
               setMapAddress(next);

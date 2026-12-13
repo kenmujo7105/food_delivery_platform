@@ -8,7 +8,13 @@ import {
   setUnauthorizedHandler,
 } from '@/lib/api';
 import { deleteItem, getItem, setItem } from '@/lib/storage';
-import type { MapAddressInput, User } from '@/types/api';
+import type {
+  LoginResponse,
+  MapAddressInput,
+  SelfServiceRole,
+  User,
+  UserRole,
+} from '@/types/api';
 
 const TOKEN_KEY = 'food_delivery_jwt';
 
@@ -17,15 +23,34 @@ interface AuthContextValue {
   token: string | null;
   isLoading: boolean;
   apiUrl: string;
-  login: (email: string, password: string) => Promise<User>;
+  login: (
+    email: string,
+    password: string,
+    options?: { preferredRole?: UserRole; selectRolePrompt?: boolean },
+  ) => Promise<LoginResponse>;
+  selectRole: (payload: {
+    roleSelectionToken: string;
+    role: UserRole;
+    activateIfMissing?: boolean;
+  }) => Promise<User>;
+  switchRole: (role: UserRole) => Promise<User>;
+  addMyRole: (role: SelfServiceRole, switchImmediately?: boolean) => Promise<User>;
   register: (payload: {
     email: string;
     password: string;
     fullName: string;
     phone: string;
     address: MapAddressInput;
-    role?: 'customer' | 'restaurant_owner' | 'shipper';
+    role?: SelfServiceRole;
+    roles?: SelfServiceRole[];
     otp: string;
+  }) => Promise<User>;
+  addRoleToExistingAccount: (payload: {
+    email: string;
+    password?: string;
+    roles: SelfServiceRole[];
+    otp: string;
+    displayName?: string;
   }) => Promise<User>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -39,6 +64,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [apiUrl, setApiUrlState] = useState<string>(getApiBaseUrl());
   const [isLoading, setIsLoading] = useState(true);
+
+  const applySession = useCallback(async (accessToken: string, nextUser: User) => {
+    setAuthToken(accessToken);
+    await setItem(TOKEN_KEY, accessToken);
+    setToken(accessToken);
+    setUser(nextUser);
+    return nextUser;
+  }, []);
 
   const clearSession = useCallback(async () => {
     setAuthToken(null);
@@ -81,14 +114,52 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [clearSession]);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const res = await api.login(email.trim(), password);
-    setAuthToken(res.accessToken);
-    await setItem(TOKEN_KEY, res.accessToken);
-    setToken(res.accessToken);
-    setUser(res.user);
-    return res.user;
-  }, []);
+  const login = useCallback(
+    async (
+      email: string,
+      password: string,
+      options?: { preferredRole?: UserRole; selectRolePrompt?: boolean },
+    ) => {
+      const res = await api.login(email.trim(), password, options);
+      if (!res.requiresRoleSelection) {
+        await applySession(res.accessToken, res.user);
+      }
+      return res;
+    },
+    [applySession],
+  );
+
+  const selectRole = useCallback(
+    async (payload: {
+      roleSelectionToken: string;
+      role: UserRole;
+      activateIfMissing?: boolean;
+    }) => {
+      const res = await api.selectRole(payload);
+      return applySession(res.accessToken, res.user);
+    },
+    [applySession],
+  );
+
+  const switchRole = useCallback(
+    async (role: UserRole) => {
+      const res = await api.switchRole(role);
+      return applySession(res.accessToken, res.user);
+    },
+    [applySession],
+  );
+
+  const addMyRole = useCallback(
+    async (role: SelfServiceRole, switchImmediately = true) => {
+      const res = await api.addMyRole({ role, switchImmediately });
+      if (res.accessToken) {
+        return applySession(res.accessToken, res.user);
+      }
+      setUser(res.user);
+      return res.user;
+    },
+    [applySession],
+  );
 
   const register = useCallback(
     async (payload: {
@@ -97,17 +168,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       fullName: string;
       phone: string;
       address: MapAddressInput;
-      role?: 'customer' | 'restaurant_owner' | 'shipper';
+      role?: SelfServiceRole;
+      roles?: SelfServiceRole[];
       otp: string;
     }) => {
       const res = await api.register(payload);
-      setAuthToken(res.accessToken);
-      await setItem(TOKEN_KEY, res.accessToken);
-      setToken(res.accessToken);
-      setUser(res.user);
-      return res.user;
+      return applySession(res.accessToken, res.user);
     },
-    [],
+    [applySession],
+  );
+
+  const addRoleToExistingAccount = useCallback(
+    async (payload: {
+      email: string;
+      password?: string;
+      roles: SelfServiceRole[];
+      otp: string;
+      displayName?: string;
+    }) => {
+      const res = await api.addRoleToExistingAccount(payload);
+      return applySession(res.accessToken, res.user);
+    },
+    [applySession],
   );
 
   const logout = useCallback(async () => {
@@ -133,7 +215,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         apiUrl,
         login,
+        selectRole,
+        switchRole,
+        addMyRole,
         register,
+        addRoleToExistingAccount,
         logout,
         refreshUser,
         updateApiUrl,

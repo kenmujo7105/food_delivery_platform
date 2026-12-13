@@ -29,6 +29,7 @@ app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
 
 app.use('/auth', require('./routes/auth.routes'));
 app.use('/users', require('./routes/users.routes'));
+app.use('/maps', require('./routes/maps.routes'));
 app.use('/internal', require('./routes/internal.routes'));
 
 app.use(notFoundHandler);

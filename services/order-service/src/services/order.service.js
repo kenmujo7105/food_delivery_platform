@@ -1,4 +1,5 @@
 const db = require('../db');
+const config = require('../config');
 const orders = require('../repositories/order.repository');
 const restaurantClient = require('../clients/restaurant.client');
 const { addToOutbox } = require('../lib/outbox');
@@ -87,6 +88,9 @@ async function createOrder(user, input, requestId) {
     requestId,
   );
   const { restaurant, items, subtotal } = validated;
+  if (!config.allowSelfOrder && restaurant.ownerId === user.id) {
+    throw forbidden('Bạn không thể tự đặt đơn tại chính nhà hàng do tài khoản của bạn sở hữu');
+  }
   const deliveryFee = restaurant.deliveryFee;
 
   const row = await db.withTransaction(async (client) => {

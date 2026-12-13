@@ -1,4 +1,19 @@
-export type UserRole = 'customer' | 'restaurant_owner' | 'shipper' | 'admin';
+export type SelfServiceRole = 'customer' | 'restaurant_owner' | 'shipper';
+export type UserRole = SelfServiceRole | 'admin';
+export type RoleProfileStatus = 'active' | 'pending_verification' | 'suspended';
+
+export interface RoleProfile {
+  id: string;
+  userId: string;
+  role: UserRole;
+  displayName: string;
+  contactPhone?: string | null;
+  status: RoleProfileStatus;
+  metadata: Record<string, unknown>;
+  isDefault: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
 
 export interface UserAddress {
   id: string;
@@ -33,6 +48,13 @@ export interface User {
   addresses?: UserAddress[];
   defaultAddress?: UserAddress | null;
   role: UserRole;
+  activeRole?: UserRole;
+  activeProfile?: RoleProfile | null;
+  defaultRole?: UserRole;
+  lastActiveRole?: UserRole;
+  roles?: UserRole[];
+  roleProfiles?: RoleProfile[];
+  availableRolesToAdd?: SelfServiceRole[];
   isActive?: boolean;
   createdAt?: string;
 }
@@ -40,17 +62,49 @@ export interface User {
 export interface AuthResponse {
   accessToken: string;
   user: User;
+  activatedRole?: boolean;
+  addedRoles?: SelfServiceRole[];
 }
+
+export interface RoleSelectionChallenge {
+  requiresRoleSelection: true;
+  roleSelectionToken: string;
+  accountSummary: {
+    id: string;
+    email: string;
+    fullName: string;
+    avatarUrl?: string | null;
+  };
+  roles: UserRole[];
+  roleProfiles: RoleProfile[];
+  availableRolesToAdd: SelfServiceRole[];
+  requestedRole?: UserRole;
+  requestedRoleStatus?: 'can_activate' | 'conflict';
+  conflictReason?: string | null;
+}
+
+export type LoginResponse = (AuthResponse & { requiresRoleSelection?: false }) | RoleSelectionChallenge;
 
 export interface AuthPublicConfig {
   googleClientId: string | null;
   googleEnabled: boolean;
-  googleMapsApiKey: string | null;
-  googleMapsEnabled: boolean;
+  mapProvider?: 'openstreetmap';
   otpEmailConfigured: boolean;
 }
 
+export interface MapSearchResult {
+  placeId: string | null;
+  shortName: string;
+  formattedAddress: string;
+  latitude: number;
+  longitude: number;
+}
+
 export interface OtpSentResponse {
+  mode?: 'register' | 'add_role';
+  existingAccount?: boolean;
+  existingRoles?: UserRole[];
+  requestedRoles?: SelfServiceRole[];
   message: string;
   email: string;
   expiresInSeconds: number;
@@ -172,6 +226,7 @@ export interface Wallet {
 }
 
 export type DeliveryStatus = 'pending' | 'picking_up' | 'delivering' | 'delivered' | 'failed';
+export type LocationSource = 'gps' | 'simulated';
 
 export interface Delivery {
   id: number;
@@ -189,8 +244,98 @@ export interface Delivery {
   total?: number | null;
   payment_method?: PaymentMethod | null;
   order_status?: string | null;
+  shipper_lat?: number | null;
+  shipper_lng?: number | null;
+  shipper_heading?: number | null;
+  location_source?: LocationSource | null;
+  location_updated_at?: string | null;
+  route_distance_m?: number | null;
+  route_duration_s?: number | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface DeliveryTrackingConfig {
+  demoMode: boolean;
+  enforceGeofence: boolean;
+  geofenceMeters: number;
+  simulateTickMs: number;
+  simulateSteps: number;
+}
+
+export interface DeliveryRouteResponse {
+  deliveryId: number;
+  orderId: string;
+  origin: {
+    lat: number;
+    lng: number;
+    address?: string | null;
+    name?: string | null;
+  };
+  destination: {
+    lat: number;
+    lng: number;
+    address?: string | null;
+  };
+  coordinates: [number, number][];
+  distanceMeters: number | null;
+  durationSeconds: number | null;
+  provider: string;
+}
+
+export interface DeliveryLocationUpdateResponse {
+  deliveryId: number;
+  orderId: string;
+  lat: number;
+  lng: number;
+  heading: number | null;
+  source: LocationSource;
+  updatedAt: string;
+  remainingMeters: number | null;
+  etaSeconds: number | null;
+  progress: number;
+  distanceToCustomerMeters: number | null;
+  withinGeofence: boolean;
+  throttled?: boolean;
+  nearbyNotified?: boolean;
+}
+
+export interface DeliveryTracking {
+  deliveryId: number;
+  orderId: string;
+  status: DeliveryStatus;
+  orderStatus?: string | null;
+  shipperId?: string | null;
+  restaurant: {
+    name?: string | null;
+    address?: string | null;
+    lat?: number | null;
+    lng?: number | null;
+  };
+  customer: {
+    address?: string | null;
+    lat?: number | null;
+    lng?: number | null;
+  };
+  shipper: {
+    lat: number;
+    lng: number;
+    heading?: number | null;
+    source?: LocationSource;
+    updatedAt?: string | null;
+  } | null;
+  route: {
+    coordinates: [number, number][];
+    distanceMeters?: number | null;
+    durationSeconds?: number | null;
+  } | null;
+  remainingMeters?: number | null;
+  etaSeconds?: number | null;
+  progress: number;
+  distanceToCustomerMeters?: number | null;
+  withinGeofence: boolean;
+  geofenceMeters: number;
+  enforceGeofence: boolean;
 }
 
 export interface NotificationItem {

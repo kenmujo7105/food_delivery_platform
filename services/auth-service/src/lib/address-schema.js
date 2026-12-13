@@ -9,7 +9,7 @@ const mapAddressSchema = z.object({
     .optional()
     .default('Nhà riêng'),
   formattedAddress: z
-    .string({ required_error: 'Vui lòng chọn địa chỉ từ Google Maps' })
+    .string({ required_error: 'Vui lòng chọn địa chỉ trên bản đồ' })
     .trim()
     .min(5, 'Địa chỉ phải có ít nhất 5 ký tự')
     .max(500, 'Địa chỉ tối đa 500 ký tự'),
@@ -22,7 +22,7 @@ const mapAddressSchema = z.object({
     .transform((v) => (v && v.length > 0 ? v : null)),
   latitude: z
     .number({
-      required_error: 'Vui lòng chọn vị trí trên Google Maps (thiếu vĩ độ)',
+      required_error: 'Vui lòng chọn vị trí trên bản đồ (thiếu vĩ độ)',
       invalid_type_error: 'Vĩ độ không hợp lệ',
     })
     .finite('Vĩ độ không hợp lệ')
@@ -30,7 +30,7 @@ const mapAddressSchema = z.object({
     .max(90, 'Vĩ độ không hợp lệ'),
   longitude: z
     .number({
-      required_error: 'Vui lòng chọn vị trí trên Google Maps (thiếu kinh độ)',
+      required_error: 'Vui lòng chọn vị trí trên bản đồ (thiếu kinh độ)',
       invalid_type_error: 'Kinh độ không hợp lệ',
     })
     .finite('Kinh độ không hợp lệ')

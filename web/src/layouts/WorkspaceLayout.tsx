@@ -17,6 +17,7 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
+import { AccountRoleSwitcher } from '@/components/common/AccountRoleSwitcher';
 import { DemoRoleSwitcher } from '@/components/common/DemoRoleSwitcher';
 import { RoleBadge } from '@/components/common/StatusBadge';
 import { NotificationBell } from '@/components/notifications/NotificationBell';
@@ -198,6 +199,7 @@ export function WorkspaceLayout({ role }: { role: Exclude<UserRole, 'customer'> 
           </div>
 
           <div className="flex items-center gap-2">
+            <AccountRoleSwitcher />
             <DemoRoleSwitcher />
             <NotificationBell />
           </div>

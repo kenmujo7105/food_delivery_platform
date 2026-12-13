@@ -14,22 +14,34 @@ import {
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { GoogleMapAddressPickerModal } from '@/components/GoogleMapAddressPickerModal';
+import { MapAddressPickerModal } from '@/components/MapAddressPickerModal';
 import { getHomeRouteForRole } from '@/components/SharedProfileScreen';
-import { COLORS } from '@/constants/foodTheme';
+import { COLORS, ROLE_LABELS } from '@/constants/foodTheme';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
 import { validateRealVnPhone } from '@/lib/phone';
-import type { MapAddressInput } from '@/types/api';
+import type { MapAddressInput, SelfServiceRole } from '@/types/api';
 
-const ROLES: { value: 'customer' | 'restaurant_owner' | 'shipper'; label: string; icon: string }[] = [
+const ROLES: { value: SelfServiceRole; label: string; icon: string }[] = [
   { value: 'customer', label: 'Khách hàng', icon: '🛍️' },
   { value: 'restaurant_owner', label: 'Chủ quán', icon: '🍜' },
   { value: 'shipper', label: 'Shipper', icon: '🛵' },
 ];
 
+function getSelectionConflict(selected: SelfServiceRole[], candidate: SelfServiceRole): string | null {
+  if (selected.includes(candidate)) return null;
+  if (candidate === 'restaurant_owner' && selected.includes('shipper')) {
+    return 'Không kết hợp với Shipper';
+  }
+  if (candidate === 'shipper' && selected.includes('restaurant_owner')) {
+    return 'Không kết hợp với Chủ quán';
+  }
+  if (selected.length >= 2) return 'Tối đa 2 vai trò';
+  return null;
+}
+
 export default function RegisterScreen() {
-  const { register } = useAuth();
+  const { register, addRoleToExistingAccount } = useAuth();
   const router = useRouter();
 
   const [step, setStep] = useState<'form' | 'otp'>('form');
@@ -37,12 +49,13 @@ export default function RegisterScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
-  const [role, setRole] = useState<'customer' | 'restaurant_owner' | 'shipper'>('customer');
+  const [selectedRoles, setSelectedRoles] = useState<SelfServiceRole[]>(['customer']);
   const [mapAddress, setMapAddress] = useState<MapAddressInput | null>(null);
   const [mapModalVisible, setMapModalVisible] = useState(false);
 
   // OTP state
   const [otp, setOtp] = useState('');
+  const [otpMode, setOtpMode] = useState<'register' | 'add_role'>('register');
   const [devOtp, setDevOtp] = useState<string | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [submitting, setSubmitting] = useState(false);
@@ -56,6 +69,24 @@ export default function RegisterScreen() {
   }, [resendCooldown > 0]);
 
   const phoneCheck = phone.trim() ? validateRealVnPhone(phone) : null;
+  const primaryRole = selectedRoles[0] || 'customer';
+
+  const toggleRole = (target: SelfServiceRole) => {
+    if (selectedRoles.includes(target)) {
+      if (selectedRoles.length === 1) return;
+      setSelectedRoles((prev) => prev.filter((r) => r !== target));
+      return;
+    }
+    const conflict = getSelectionConflict(selectedRoles, target);
+    if (conflict) {
+      Alert.alert(
+        'Không thể kết hợp vai trò',
+        'Mỗi email chỉ đăng ký tối đa 2 vai trò tương thích (Khách hàng + Chủ quán hoặc Khách hàng + Shipper). Không thể đăng ký đồng thời Chủ quán và Shipper.',
+      );
+      return;
+    }
+    setSelectedRoles((prev) => [...prev, target]);
+  };
 
   const handleSendOtp = async () => {
     if (fullName.trim().length < 2) {
@@ -76,7 +107,7 @@ export default function RegisterScreen() {
       return;
     }
     if (!mapAddress) {
-      Alert.alert('Bắt buộc chọn địa chỉ', 'Vui lòng chọn ít nhất 1 địa chỉ trên Google Maps để đăng ký.');
+      Alert.alert('Bắt buộc chọn địa chỉ', 'Vui lòng chọn ít nhất 1 địa chỉ trên bản đồ để đăng ký.');
       return;
     }
 
@@ -88,10 +119,11 @@ export default function RegisterScreen() {
         password,
         phone: pCheck.normalized,
         address: mapAddress,
-        role,
+        roles: selectedRoles,
       });
       setPhone(pCheck.normalized);
       setOtp('');
+      setOtpMode(res.mode === 'add_role' ? 'add_role' : 'register');
       setDevOtp(res.devOtp || null);
       setResendCooldown(res.resendAfterSeconds);
       setStep('otp');
@@ -108,21 +140,34 @@ export default function RegisterScreen() {
       Alert.alert('Mã OTP chưa hợp lệ', 'Vui lòng nhập đúng 6 chữ số OTP.');
       return;
     }
-    const pCheck = validateRealVnPhone(phone);
-    if (!pCheck.valid || !mapAddress) {
-      Alert.alert('Thiếu thông tin', 'Vui lòng quay lại kiểm tra số điện thoại và địa chỉ Google Maps.');
-      return;
-    }
 
     setSubmitting(true);
     try {
+      if (otpMode === 'add_role') {
+        const user = await addRoleToExistingAccount({
+          email: email.trim(),
+          password,
+          roles: selectedRoles,
+          otp: otp.trim(),
+          displayName: fullName.trim() || undefined,
+        });
+        router.replace(getHomeRouteForRole(user.role));
+        return;
+      }
+
+      const pCheck = validateRealVnPhone(phone);
+      if (!pCheck.valid || !mapAddress) {
+        Alert.alert('Thiếu thông tin', 'Vui lòng quay lại kiểm tra số điện thoại và địa chỉ trên bản đồ.');
+        return;
+      }
+
       const user = await register({
         fullName: fullName.trim(),
         email: email.trim(),
         password,
         phone: pCheck.normalized,
         address: mapAddress,
-        role,
+        roles: selectedRoles,
         otp: otp.trim(),
       });
       router.replace(getHomeRouteForRole(user.role));
@@ -155,20 +200,30 @@ export default function RegisterScreen() {
               <Text style={styles.title}>Tạo tài khoản mới</Text>
 
               <View style={styles.card}>
-                <Text style={styles.label}>Vai trò</Text>
+                <Text style={styles.label}>Chọn vai trò ({selectedRoles.length}/2 tối đa)</Text>
+                <Text style={styles.roleRuleHint}>
+                  Có thể chọn Khách hàng + Chủ quán hoặc Khách hàng + Shipper (không kết hợp Chủ quán & Shipper).
+                </Text>
                 <View style={styles.roleRow}>
                   {ROLES.map((item) => {
-                    const selected = role === item.value;
+                    const selected = selectedRoles.includes(item.value);
+                    const conflict = getSelectionConflict(selectedRoles, item.value);
                     return (
                       <Pressable
                         key={item.value}
-                        style={[styles.roleChip, selected && styles.roleChipActive]}
-                        onPress={() => setRole(item.value)}
+                        style={[
+                          styles.roleChip,
+                          selected && styles.roleChipActive,
+                          Boolean(conflict) && styles.roleChipDisabled,
+                        ]}
+                        onPress={() => toggleRole(item.value)}
                       >
                         <Text style={{ fontSize: 18 }}>{item.icon}</Text>
                         <Text style={[styles.roleLabel, selected && styles.roleLabelActive]}>
                           {item.label}
                         </Text>
+                        {selected && <Ionicons name="checkmark-circle" size={14} color={COLORS.primary} />}
+                        {Boolean(conflict) && <Ionicons name="lock-closed" size={13} color={COLORS.textLight} />}
                       </Pressable>
                     );
                   })}
@@ -227,7 +282,7 @@ export default function RegisterScreen() {
                   placeholderTextColor={COLORS.textLight}
                 />
 
-                <Text style={styles.label}>Địa chỉ mặc định trên Google Maps *</Text>
+                <Text style={styles.label}>Địa chỉ mặc định trên bản đồ *</Text>
                 <Pressable style={styles.mapPickerBtn} onPress={() => setMapModalVisible(true)}>
                   <Ionicons
                     name={mapAddress ? 'checkmark-circle' : 'map-outline'}
@@ -247,7 +302,7 @@ export default function RegisterScreen() {
                       </>
                     ) : (
                       <Text style={styles.mapPlaceholder}>
-                        Nhấn để chọn vị trí trên Google Maps (bắt buộc)
+                        Nhấn để chọn vị trí trên bản đồ (bắt buộc)
                       </Text>
                     )}
                   </View>
@@ -269,12 +324,16 @@ export default function RegisterScreen() {
             </>
           ) : (
             <>
-              <Text style={styles.title}>Xác nhận mã OTP</Text>
+              <Text style={styles.title}>
+                {otpMode === 'add_role' ? 'Kích hoạt thêm vai trò' : 'Xác nhận mã OTP'}
+              </Text>
               <View style={styles.card}>
                 <Text style={styles.otpHint}>
-                  Nhập mã 6 chữ số đã được gửi tới email{' '}
-                  <Text style={{ fontWeight: '800', color: COLORS.text }}>{email.trim()}</Text> để
-                  hoàn tất đăng ký.
+                  Nhập mã 6 chữ số đã gửi tới{' '}
+                  <Text style={{ fontWeight: '800', color: COLORS.text }}>{email.trim()}</Text> để{' '}
+                  {otpMode === 'add_role'
+                    ? `gắn thêm vai trò ${selectedRoles.map((r) => ROLE_LABELS[r]).join(' + ')} vào tài khoản gốc.`
+                    : `hoàn tất đăng ký (${selectedRoles.map((r) => ROLE_LABELS[r]).join(' + ')}).`}
                 </Text>
 
                 {!!devOtp && (
@@ -305,7 +364,9 @@ export default function RegisterScreen() {
                   {submitting ? (
                     <ActivityIndicator color="#fff" />
                   ) : (
-                    <Text style={styles.primaryBtnText}>Xác nhận & Tạo tài khoản</Text>
+                    <Text style={styles.primaryBtnText}>
+                      {otpMode === 'add_role' ? 'Xác nhận & Thêm vai trò' : 'Xác nhận & Tạo tài khoản'}
+                    </Text>
                   )}
                 </Pressable>
 
@@ -326,11 +387,11 @@ export default function RegisterScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
 
-      <GoogleMapAddressPickerModal
+      <MapAddressPickerModal
         visible={mapModalVisible}
         initialValue={mapAddress}
         title="Chọn địa chỉ đăng ký"
-        defaultLabel={role === 'restaurant_owner' ? 'Cửa hàng' : 'Nhà riêng'}
+        defaultLabel={primaryRole === 'restaurant_owner' ? 'Cửa hàng' : 'Nhà riêng'}
         onClose={() => setMapModalVisible(false)}
         onConfirm={(picked) => {
           setMapAddress(picked);
@@ -356,6 +417,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
   },
   label: { fontSize: 13, fontWeight: '700', color: COLORS.text, marginTop: 4 },
+  roleRuleHint: { fontSize: 11, color: COLORS.textMuted, lineHeight: 16 },
   roleRow: { flexDirection: 'row', gap: 8 },
   roleChip: {
     flex: 1,
@@ -368,6 +430,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.bg,
   },
   roleChipActive: { borderColor: COLORS.primary, backgroundColor: COLORS.primarySoft },
+  roleChipDisabled: { opacity: 0.5 },
   roleLabel: { fontSize: 12, fontWeight: '700', color: COLORS.textMuted },
   roleLabelActive: { color: COLORS.primary },
   input: {

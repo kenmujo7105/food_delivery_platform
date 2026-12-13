@@ -4,9 +4,16 @@ import type {
   AuthPublicConfig,
   AuthResponse,
   Delivery,
+  DeliveryLocationUpdateResponse,
+  DeliveryRouteResponse,
   DeliveryStatus,
+  DeliveryTracking,
+  DeliveryTrackingConfig,
+  LocationSource,
   HealthResponse,
+  LoginResponse,
   MapAddressInput,
+  MapSearchResult,
   MenuItem,
   NotificationItem,
   Order,
@@ -15,8 +22,11 @@ import type {
   PaginatedResponse,
   PaymentMethod,
   Restaurant,
+  RoleProfile,
+  SelfServiceRole,
   User,
   UserAddress,
+  UserRole,
   Wallet,
 } from '@/types/api';
 
@@ -143,11 +153,51 @@ export const api = {
   // Auth & User
   authConfig: () => request<AuthPublicConfig>('/api/auth/config', { auth: false, timeoutMs: 5000 }),
 
-  login: (email: string, password: string) =>
-    request<AuthResponse>('/api/auth/login', {
-      method: 'POST',
-      body: { email, password },
+  // OpenStreetMap Geocoding Proxy
+  searchMapAddress: (q: string, limit = 6) => {
+    const qs = new URLSearchParams({ q, limit: String(limit) });
+    return request<MapSearchResult[]>(`/api/maps/search?${qs.toString()}`, {
       auth: false,
+      timeoutMs: 10000,
+    });
+  },
+
+  reverseMapAddress: (lat: number, lng: number) => {
+    const qs = new URLSearchParams({ lat: String(lat), lng: String(lng) });
+    return request<{ placeId: string | null; formattedAddress: string; latitude: number; longitude: number }>(
+      `/api/maps/reverse?${qs.toString()}`,
+      { auth: false, timeoutMs: 10000 },
+    );
+  },
+
+  login: (
+    email: string,
+    password: string,
+    options?: { preferredRole?: UserRole; selectRolePrompt?: boolean },
+  ) =>
+    request<LoginResponse>('/api/auth/login', {
+      method: 'POST',
+      body: { email, password, ...(options || {}) },
+      auth: false,
+    }),
+
+  selectRole: (payload: {
+    roleSelectionToken: string;
+    role: UserRole;
+    activateIfMissing?: boolean;
+    displayName?: string;
+    metadata?: Record<string, unknown>;
+  }) =>
+    request<AuthResponse>('/api/auth/select-role', {
+      method: 'POST',
+      body: payload,
+      auth: false,
+    }),
+
+  switchRole: (role: UserRole) =>
+    request<AuthResponse>('/api/auth/switch-role', {
+      method: 'POST',
+      body: { role },
     }),
 
   sendRegisterOtp: (payload: {
@@ -156,7 +206,8 @@ export const api = {
     fullName: string;
     phone: string;
     address: MapAddressInput;
-    role?: 'customer' | 'restaurant_owner' | 'shipper';
+    role?: SelfServiceRole;
+    roles?: SelfServiceRole[];
   }) =>
     request<OtpSentResponse>('/api/auth/register/send-otp', {
       method: 'POST',
@@ -170,7 +221,8 @@ export const api = {
     fullName: string;
     phone: string;
     address: MapAddressInput;
-    role?: 'customer' | 'restaurant_owner' | 'shipper';
+    role?: SelfServiceRole;
+    roles?: SelfServiceRole[];
     otp: string;
   }) =>
     request<AuthResponse>('/api/auth/register', {
@@ -179,7 +231,36 @@ export const api = {
       auth: false,
     }),
 
+  addRoleToExistingAccount: (payload: {
+    email: string;
+    password?: string;
+    role?: SelfServiceRole;
+    roles?: SelfServiceRole[];
+    otp: string;
+    displayName?: string;
+    metadata?: Record<string, unknown>;
+  }) =>
+    request<AuthResponse>('/api/auth/register/add-role', {
+      method: 'POST',
+      body: payload,
+      auth: false,
+    }),
+
   me: () => request<User>('/api/users/me'),
+
+  addMyRole: (payload: {
+    role: SelfServiceRole;
+    displayName?: string;
+    metadata?: Record<string, unknown>;
+    switchImmediately?: boolean;
+  }) =>
+    request<{
+      profile: RoleProfile;
+      roleProfiles: RoleProfile[];
+      availableRolesToAdd: SelfServiceRole[];
+      user: User;
+      accessToken?: string;
+    }>('/api/users/me/roles', { method: 'POST', body: payload }),
 
   listAddresses: () => request<UserAddress[]>('/api/users/me/addresses'),
 
@@ -343,6 +424,22 @@ export const api = {
       method: 'PATCH',
       body: { status },
     }),
+
+  getDeliveryConfig: () => request<DeliveryTrackingConfig>('/api/deliveries/config'),
+
+  getDeliveryRoute: (id: number) => request<DeliveryRouteResponse>(`/api/deliveries/${id}/route`),
+
+  postShipperLocation: (
+    id: number,
+    body: { lat: number; lng: number; heading?: number | null; source?: LocationSource },
+  ) =>
+    request<DeliveryLocationUpdateResponse>(`/api/deliveries/${id}/location`, {
+      method: 'POST',
+      body,
+    }),
+
+  trackOrderDelivery: (orderId: string) =>
+    request<DeliveryTracking>(`/api/deliveries/track/${orderId}`),
 
   // Notifications
   listNotifications: () => request<NotificationItem[]>('/api/notifications'),

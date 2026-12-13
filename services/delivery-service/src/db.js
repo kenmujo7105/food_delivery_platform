@@ -53,6 +53,16 @@ async function initDb() {
       ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS customer_lng DOUBLE PRECISION;
       ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS restaurant_lat DOUBLE PRECISION;
       ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS restaurant_lng DOUBLE PRECISION;
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS customer_id UUID;
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS shipper_lat DOUBLE PRECISION;
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS shipper_lng DOUBLE PRECISION;
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS shipper_heading DOUBLE PRECISION;
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS location_source VARCHAR(20);
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS location_updated_at TIMESTAMP;
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS route_geometry JSONB;
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS route_distance_m INT;
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS route_duration_s INT;
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS nearby_notified BOOLEAN DEFAULT FALSE;
 
       CREATE TABLE IF NOT EXISTS outbox (
         id UUID PRIMARY KEY,

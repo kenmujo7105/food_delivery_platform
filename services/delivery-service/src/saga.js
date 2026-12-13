@@ -30,6 +30,7 @@ async function handleEvent(msg) {
     if (type === 'order.confirmed') {
       const {
         orderId,
+        customerId,
         deliveryAddress,
         deliveryLat,
         deliveryLng,
@@ -44,12 +45,13 @@ async function handleEvent(msg) {
       // Create a delivery request for the order
       await client.query(
         `INSERT INTO deliveries (
-           order_id, status, customer_address, customer_lat, customer_lng,
+           order_id, customer_id, status, customer_address, customer_lat, customer_lng,
            restaurant_address, restaurant_lat, restaurant_lng,
            restaurant_name, customer_phone, total, payment_method, order_status
          )
-         VALUES ($1, 'pending', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'confirmed')
+         VALUES ($1, $2, 'pending', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'confirmed')
          ON CONFLICT (order_id) DO UPDATE SET
+           customer_id = COALESCE(EXCLUDED.customer_id, deliveries.customer_id),
            customer_address = COALESCE(EXCLUDED.customer_address, deliveries.customer_address),
            customer_lat = COALESCE(EXCLUDED.customer_lat, deliveries.customer_lat),
            customer_lng = COALESCE(EXCLUDED.customer_lng, deliveries.customer_lng),
@@ -64,6 +66,7 @@ async function handleEvent(msg) {
            updated_at = CURRENT_TIMESTAMP`,
         [
           orderId,
+          customerId || null,
           deliveryAddress || null,
           deliveryLat ?? null,
           deliveryLng ?? null,

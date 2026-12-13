@@ -10,13 +10,33 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { GoogleMapAddressPickerModal } from '@/components/GoogleMapAddressPickerModal';
+import { MapAddressPickerModal } from '@/components/MapAddressPickerModal';
 import { ServerUrlModal } from '@/components/ServerUrlModal';
 import { COLORS, DEMO_ACCOUNTS, ROLE_LABELS } from '@/constants/foodTheme';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
 import { buildGoogleMapsPlaceUrl, openGoogleMapsUrl } from '@/lib/maps';
-import type { MapAddressInput, UserAddress, UserRole } from '@/types/api';
+import type { MapAddressInput, SelfServiceRole, UserAddress, UserRole } from '@/types/api';
+
+const SELF_ROLES: { value: SelfServiceRole; label: string; icon: string }[] = [
+  { value: 'customer', label: 'Khách hàng', icon: '🛍️' },
+  { value: 'restaurant_owner', label: 'Chủ quán', icon: '🍜' },
+  { value: 'shipper', label: 'Shipper', icon: '🛵' },
+];
+
+function getRoleConflictText(ownedRoles: UserRole[], candidate: SelfServiceRole): string | null {
+  if (ownedRoles.includes(candidate)) return null;
+  if (candidate === 'restaurant_owner' && ownedRoles.includes('shipper')) {
+    return 'Không kết hợp Chủ quán & Shipper';
+  }
+  if (candidate === 'shipper' && ownedRoles.includes('restaurant_owner')) {
+    return 'Không kết hợp Chủ quán & Shipper';
+  }
+  if (ownedRoles.filter((r) => r !== 'admin').length >= 2) {
+    return 'Đã đạt tối đa 2 vai trò';
+  }
+  return null;
+}
 
 export function getHomeRouteForRole(role: UserRole) {
   if (role === 'restaurant_owner') return '/(owner)' as const;
@@ -25,10 +45,11 @@ export function getHomeRouteForRole(role: UserRole) {
 }
 
 export function SharedProfileScreen() {
-  const { user, apiUrl, login, logout, refreshUser } = useAuth();
+  const { user, apiUrl, login, switchRole, addMyRole, logout, refreshUser } = useAuth();
   const router = useRouter();
   const [modalVisible, setModalVisible] = useState(false);
   const [switchingEmail, setSwitchingEmail] = useState<string | null>(null);
+  const [roleActionTarget, setRoleActionTarget] = useState<UserRole | null>(null);
 
   const [addresses, setAddresses] = useState<UserAddress[]>(user?.addresses || []);
   const [loadingAddr, setLoadingAddr] = useState(false);
@@ -111,15 +132,41 @@ export function SharedProfileScreen() {
     ]);
   };
 
-  const handleSwitchDemo = async (email: string) => {
+  const handleSwitchDemo = async (email: string, preferredRole?: UserRole) => {
     setSwitchingEmail(email);
     try {
-      const nextUser = await login(email, '123456');
-      router.replace(getHomeRouteForRole(nextUser.role));
+      const res = await login(email, '123456', { preferredRole, selectRolePrompt: false });
+      if (!res.requiresRoleSelection) {
+        router.replace(getHomeRouteForRole(res.user.role));
+      }
     } catch (err: any) {
       Alert.alert('Không thể chuyển tài khoản', err?.message || 'Vui lòng thử lại');
     } finally {
       setSwitchingEmail(null);
+    }
+  };
+
+  const handleSwitchOwnRole = async (targetRole: UserRole) => {
+    setRoleActionTarget(targetRole);
+    try {
+      const nextUser = await switchRole(targetRole);
+      router.replace(getHomeRouteForRole(nextUser.role));
+    } catch (err: any) {
+      Alert.alert('Không thể chuyển vai trò', err?.message || 'Vui lòng thử lại');
+    } finally {
+      setRoleActionTarget(null);
+    }
+  };
+
+  const handleActivateOwnRole = async (targetRole: SelfServiceRole) => {
+    setRoleActionTarget(targetRole);
+    try {
+      const nextUser = await addMyRole(targetRole, true);
+      router.replace(getHomeRouteForRole(nextUser.role));
+    } catch (err: any) {
+      Alert.alert('Không thể kích hoạt vai trò', err?.message || 'Vui lòng thử lại');
+    } finally {
+      setRoleActionTarget(null);
     }
   };
 
@@ -148,6 +195,73 @@ export function SharedProfileScreen() {
       </View>
 
       <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Hồ sơ vai trò trên tài khoản gốc</Text>
+        <Text style={styles.helperText}>
+          Một email sở hữu tối đa 2 vai trò tương thích (Khách hàng + Chủ quán hoặc Khách hàng + Shipper). Chạm để
+          chuyển đổi hoặc kích hoạt ngay.
+        </Text>
+        <View style={styles.demoGrid}>
+          {SELF_ROLES.map((item) => {
+            const profiles = user.roleProfiles || [];
+            const ownedRoles = profiles.length > 0 ? profiles.map((p) => p.role) : [user.role];
+            const profile = profiles.find((p) => p.role === item.value);
+            const isCurrent = user.role === item.value;
+            const isOwnedActive = profile ? profile.status === 'active' : isCurrent;
+            const conflict = !profile && !isCurrent ? getRoleConflictText(ownedRoles, item.value) : null;
+            const canAdd =
+              !profile &&
+              !isCurrent &&
+              !conflict &&
+              (user.availableRolesToAdd ? user.availableRolesToAdd.includes(item.value) : ownedRoles.length < 2);
+            const busy = roleActionTarget === item.value;
+
+            return (
+              <Pressable
+                key={item.value}
+                style={[
+                  styles.demoCard,
+                  isCurrent && styles.demoCardActive,
+                  !isOwnedActive && !canAdd && { opacity: 0.55 },
+                ]}
+                disabled={isCurrent || (!isOwnedActive && !canAdd) || Boolean(roleActionTarget)}
+                onPress={() => {
+                  if (isOwnedActive) void handleSwitchOwnRole(item.value);
+                  else if (canAdd) void handleActivateOwnRole(item.value);
+                }}
+              >
+                <Text style={{ fontSize: 22 }}>{item.icon}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.demoTitle}>{item.label}</Text>
+                  <Text style={styles.demoSub} numberOfLines={1}>
+                    {isCurrent
+                      ? 'Đang hoạt động'
+                      : isOwnedActive
+                        ? 'Đã kích hoạt · Chạm để chuyển'
+                        : conflict
+                          ? conflict
+                          : canAdd
+                            ? 'Chưa bật · Chạm để kích hoạt ngay'
+                            : 'Đang tạm khoá'}
+                  </Text>
+                </View>
+                {busy ? (
+                  <ActivityIndicator size="small" color={COLORS.primary} />
+                ) : isCurrent ? (
+                  <Ionicons name="checkmark-circle" size={20} color={COLORS.primary} />
+                ) : isOwnedActive ? (
+                  <Ionicons name="swap-horizontal" size={18} color={COLORS.primary} />
+                ) : canAdd ? (
+                  <Ionicons name="add-circle-outline" size={20} color={COLORS.success} />
+                ) : (
+                  <Ionicons name="lock-closed" size={18} color={COLORS.textLight} />
+                )}
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+
+      <View style={styles.section}>
         <Text style={styles.sectionTitle}>Thông tin liên hệ</Text>
         <View style={styles.infoRow}>
           <Ionicons name="call-outline" size={18} color={COLORS.textMuted} />
@@ -155,11 +269,11 @@ export function SharedProfileScreen() {
         </View>
       </View>
 
-      {/* Sổ địa chỉ Google Maps */}
+      {/* Sổ địa chỉ bản đồ */}
       <View style={styles.section}>
         <View style={styles.sectionHeaderRow}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.sectionTitle}>Sổ địa chỉ (Google Maps)</Text>
+            <Text style={styles.sectionTitle}>Sổ địa chỉ của tôi</Text>
             <Text style={styles.helperText}>Bắt buộc tối thiểu 1 địa chỉ · có thể thêm hoặc đổi bất cứ lúc nào.</Text>
           </View>
           <Pressable
@@ -277,7 +391,7 @@ export function SharedProfileScreen() {
               <Pressable
                 key={acc.email}
                 style={[styles.demoCard, active && styles.demoCardActive]}
-                onPress={() => !active && handleSwitchDemo(acc.email)}
+                onPress={() => !active && handleSwitchDemo(acc.email, acc.role)}
                 disabled={!!switchingEmail}
               >
                 <Text style={{ fontSize: 22 }}>{acc.icon}</Text>
@@ -307,7 +421,7 @@ export function SharedProfileScreen() {
 
       <ServerUrlModal visible={modalVisible} onClose={() => setModalVisible(false)} />
 
-      <GoogleMapAddressPickerModal
+      <MapAddressPickerModal
         visible={mapModalVisible}
         initialValue={
           editingAddress
@@ -321,7 +435,7 @@ export function SharedProfileScreen() {
               }
             : null
         }
-        title={editingAddress ? 'Đổi địa chỉ trên Google Maps' : 'Thêm địa chỉ mới'}
+        title={editingAddress ? 'Đổi địa chỉ trên bản đồ' : 'Thêm địa chỉ mới'}
         onClose={() => {
           setMapModalVisible(false);
           setEditingAddress(null);

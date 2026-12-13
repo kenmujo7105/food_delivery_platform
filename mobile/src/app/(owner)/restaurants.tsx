@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { GoogleMapAddressPickerModal } from '@/components/GoogleMapAddressPickerModal';
+import { MapAddressPickerModal } from '@/components/MapAddressPickerModal';
 import { COLORS, formatVnd } from '@/constants/foodTheme';
 import { api } from '@/lib/api';
 import { buildGoogleMapsPlaceUrl, openGoogleMapsUrl } from '@/lib/maps';
@@ -166,7 +166,7 @@ export default function OwnerRestaurantsScreen() {
       return;
     }
     if (!restMapAddr || restMapAddr.formattedAddress.trim().length < 5) {
-      Alert.alert('Bắt buộc chọn vị trí', 'Vui lòng chọn địa chỉ nhà hàng trên Google Maps.');
+      Alert.alert('Bắt buộc chọn vị trí', 'Vui lòng chọn địa chỉ nhà hàng trên bản đồ.');
       return;
     }
     setSavingRest(true);
@@ -225,7 +225,7 @@ export default function OwnerRestaurantsScreen() {
     >
       <Pressable style={styles.createRestBtn} onPress={openCreateRestaurant}>
         <Ionicons name="add-circle-outline" size={18} color="#fff" />
-        <Text style={styles.createRestBtnText}>Đăng ký nhà hàng mới (Google Maps)</Text>
+        <Text style={styles.createRestBtnText}>Đăng ký nhà hàng mới</Text>
       </Pressable>
 
       {restaurants.map((rest) => {
@@ -383,7 +383,7 @@ export default function OwnerRestaurantsScreen() {
               <Text style={styles.mapPickerText} numberOfLines={2}>
                 {restMapAddr
                   ? restMapAddr.formattedAddress
-                  : 'Chọn vị trí quán trên Google Maps *'}
+                  : 'Chọn vị trí quán trên bản đồ *'}
               </Text>
             </Pressable>
             <TextInput
@@ -425,7 +425,7 @@ export default function OwnerRestaurantsScreen() {
         </View>
       </Modal>
 
-      <GoogleMapAddressPickerModal
+      <MapAddressPickerModal
         visible={restMapModal}
         initialValue={restMapAddr}
         title="Chọn vị trí nhà hàng"

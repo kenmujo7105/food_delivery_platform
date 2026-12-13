@@ -19,9 +19,11 @@ import {
   PAYMENT_STATUS_META,
 } from '@/constants/foodTheme';
 import { api } from '@/lib/api';
+import { formatDistance, formatEta } from '@/lib/geo';
 import { useAuth } from '@/context/AuthContext';
+import { LiveTrackingWebView } from '@/components/LiveTrackingWebView';
 import { StatusBadge } from '@/components/StatusBadge';
-import type { Order, OrderStatus } from '@/types/api';
+import type { DeliveryTracking, Order, OrderStatus } from '@/types/api';
 
 const TIMELINE_STEPS: { status: OrderStatus; title: string }[] = [
   { status: 'pending_payment', title: 'Khởi tạo & Thanh toán (Saga)' },
@@ -37,6 +39,7 @@ export default function OrderDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { user } = useAuth();
   const [order, setOrder] = useState<Order | null>(null);
+  const [tracking, setTracking] = useState<DeliveryTracking | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -75,6 +78,39 @@ export default function OrderDetailScreen() {
     }, 2500);
     return () => clearInterval(timer);
   }, [order, fetchOrder]);
+
+  // Theo dõi vị trí shipper mỗi 2s khi đơn đang giao
+  useEffect(() => {
+    if (!order || !user) return;
+    const canTrack =
+      user.role === 'admin' ||
+      (user.role === 'customer' && order.customerId === user.id) ||
+      (user.role === 'shipper' && order.shipperId === user.id);
+    const activeStage = ['confirmed', 'preparing', 'ready_for_pickup', 'delivering'].includes(order.status);
+
+    if (!canTrack || !activeStage) {
+      setTracking(null);
+      return;
+    }
+
+    let cancelled = false;
+    const pollTrack = async () => {
+      try {
+        const data = await api.trackOrderDelivery(order.id);
+        if (!cancelled) setTracking(data);
+      } catch {
+        // Chưa có phiếu giao hàng hoặc lỗi mạng tạm thời -> bỏ qua
+      }
+    };
+
+    void pollTrack();
+    const intervalMs = order.status === 'delivering' ? 2000 : 4000;
+    const timer = setInterval(() => void pollTrack(), intervalMs);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [order?.id, order?.status, order?.customerId, order?.shipperId, user]);
 
   const handleCancel = () => {
     if (!order) return;
@@ -170,6 +206,70 @@ export default function OrderDetailScreen() {
           </View>
         )}
       </View>
+
+      {tracking && (tracking.status === 'picking_up' || tracking.status === 'delivering') && (
+        <View style={[styles.section, styles.trackingCard]}>
+          <View style={styles.rowBetween}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+              <Ionicons name="navigate" size={17} color={COLORS.primary} />
+              <Text style={styles.sectionTitle} numberOfLines={1}>
+                {tracking.status === 'delivering'
+                  ? 'Theo dõi shipper trực tiếp'
+                  : 'Shipper đang tới quán lấy món'}
+              </Text>
+            </View>
+            <View style={styles.liveTag}>
+              <View style={styles.liveDot} />
+              <Text style={styles.liveText}>
+                {tracking.status === 'delivering' ? 'Live 2s' : 'Đang lấy'}
+              </Text>
+            </View>
+          </View>
+
+          {tracking.status === 'delivering' &&
+            tracking.distanceToCustomerMeters != null &&
+            tracking.distanceToCustomerMeters <= 300 && (
+              <View style={styles.nearbyBanner}>
+                <Text style={styles.nearbyText}>
+                  🛵{' '}
+                  {tracking.withinGeofence
+                    ? 'Shipper đã tới điểm giao hàng! Vui lòng chuẩn bị nhận món.'
+                    : `Shipper sắp tới nơi (còn ${formatDistance(tracking.distanceToCustomerMeters)})!`}
+                </Text>
+              </View>
+            )}
+
+          {tracking.status === 'delivering' && (
+            <View style={styles.metricsRow}>
+              <View style={styles.metricBox}>
+                <Text style={styles.metricLabel}>Dự kiến tới</Text>
+                <Text style={styles.metricVal}>{formatEta(tracking.etaSeconds)}</Text>
+              </View>
+              <View style={styles.metricBox}>
+                <Text style={styles.metricLabel}>Còn lại</Text>
+                <Text style={styles.metricVal}>{formatDistance(tracking.remainingMeters)}</Text>
+              </View>
+              <View style={styles.metricBox}>
+                <Text style={styles.metricLabel}>Tiến độ</Text>
+                <Text style={[styles.metricVal, { color: COLORS.primary }]}>
+                  {Math.round(Math.max(0, Math.min(1, tracking.progress || 0)) * 100)}%
+                </Text>
+              </View>
+            </View>
+          )}
+
+          <LiveTrackingWebView
+            restaurant={tracking.restaurant}
+            customer={tracking.customer}
+            shipper={tracking.status === 'delivering' ? tracking.shipper : null}
+            route={tracking.route?.coordinates || null}
+            geofenceMeters={tracking.geofenceMeters}
+            showGeofenceCircle={tracking.status === 'delivering'}
+            height={240}
+            animationDurationMs={1600}
+          />
+        </View>
+      )}
 
       {order.status !== 'cancelled' && (
         <View style={styles.section}>
@@ -334,4 +434,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   cancelBtnText: { color: COLORS.danger, fontSize: 15, fontWeight: '800' },
+  trackingCard: { borderColor: '#FED7AA' },
+  nearbyBanner: {
+    backgroundColor: COLORS.successSoft,
+    borderRadius: 10,
+    padding: 10,
+  },
+  nearbyText: { fontSize: 12, fontWeight: '800', color: COLORS.success },
+  metricsRow: { flexDirection: 'row', gap: 8 },
+  metricBox: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+    borderRadius: 10,
+    padding: 8,
+    alignItems: 'center',
+  },
+  metricLabel: { fontSize: 10, color: COLORS.textMuted, fontWeight: '600' },
+  metricVal: { fontSize: 14, fontWeight: '900', color: COLORS.text, marginTop: 2 },
 });

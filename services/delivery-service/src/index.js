@@ -9,10 +9,12 @@ const { connectRabbitMQ } = require('./rabbitmq');
 const { startOutboxWorker } = require('./outbox');
 const { startSagaConsumers } = require('./saga');
 const routes = require('./routes');
+const trackingRoutes = require('./tracking.routes');
 const { registerService } = require('./consul');
+const config = require('./config');
 
 const app = express();
-const PORT = process.env.PORT || 3004;
+const PORT = config.port;
 
 app.use(cors());
 app.use(express.json());
@@ -24,20 +26,22 @@ const swaggerOptions = {
     openapi: '3.0.0',
     info: {
       title: 'Delivery Service API',
-      version: '1.0.0',
-      description: 'Delivery Management for Food Delivery Platform'
+      version: '1.1.0',
+      description: 'Delivery Management & Real-time Shipper Location Tracking'
     },
     servers: [{ url: `http://localhost:${PORT}` }]
   },
-  apis: ['./src/routes.js'],
+  apis: ['./src/routes.js', './src/tracking.routes.js'],
 };
 const swaggerSpec = swaggerJsdoc(swaggerOptions);
+app.get('/openapi.json', (req, res) => res.json(swaggerSpec));
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 
 // Health check for Consul
 app.get('/health', (req, res) => res.status(200).json({ status: 'UP' }));
 
-// Routes
+// Tracking routes (phải mount trước routes.js vì cho phép Customer xem /track/:orderId và /config)
+app.use('/api/deliveries', trackingRoutes);
 app.use('/api/deliveries', routes);
 
 async function startServer() {

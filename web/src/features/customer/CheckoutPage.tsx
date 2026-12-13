@@ -14,11 +14,11 @@ import {
   Wallet,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { GoogleMapAddressPicker } from '@/components/maps/GoogleMapAddressPicker';
+import { MapAddressPicker } from '@/components/maps/MapAddressPicker';
 import { Button, Card, EmptyState, Input, Modal, Textarea } from '@/components/ui/primitives';
 import { api } from '@/lib/api-client';
 import { cn, formatVnd } from '@/lib/format';
-import { buildGoogleMapsPlaceUrl } from '@/lib/google-maps';
+import { buildGoogleMapsPlaceUrl } from '@/lib/maps';
 import { useAuthStore } from '@/stores/auth.store';
 import { selectCartSubtotal, useCartStore } from '@/stores/cart.store';
 import type { MapAddressInput, PaymentMethod, UserAddress } from '@/types/api';
@@ -212,7 +212,7 @@ export function CheckoutPage() {
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-gray-900 flex items-center gap-2">
                 <MapPin className="h-4 w-4 text-[#EE4D2D]" />
-                Địa chỉ giao hàng (Google Maps)
+                Địa chỉ giao hàng
               </h2>
               <Button
                 type="button"
@@ -267,7 +267,7 @@ export function CheckoutPage() {
             {selectedAddress && !selectedAddressId && (
               <div className="rounded-xl bg-emerald-50/80 border border-emerald-200 p-3.5 text-xs space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-emerald-800">Vị trí chọn tạm trên Google Maps</span>
+                  <span className="font-bold text-emerald-800">Vị trí chọn tạm trên bản đồ</span>
                   <a
                     href={buildGoogleMapsPlaceUrl({
                       lat: selectedAddress.latitude,
@@ -288,7 +288,7 @@ export function CheckoutPage() {
 
             {!selectedAddress && (
               <div className="rounded-xl border border-dashed border-amber-300 bg-amber-50 p-4 text-xs text-amber-800 flex items-center justify-between gap-3">
-                <span>Chưa có địa chỉ giao hàng. Vui lòng chọn vị trí trên Google Maps.</span>
+                <span>Chưa có địa chỉ giao hàng. Vui lòng chọn vị trí trên bản đồ.</span>
                 <Button
                   type="button"
                   size="xs"
@@ -297,7 +297,7 @@ export function CheckoutPage() {
                     setMapModalOpen(true);
                   }}
                 >
-                  Mở Google Maps
+                  Mở bản đồ
                 </Button>
               </div>
             )}
@@ -437,19 +437,19 @@ export function CheckoutPage() {
         </Card>
       </form>
 
-      {/* Google Maps Picker Modal */}
+      {/* Map Picker Modal */}
       <Modal
         open={mapModalOpen}
         onClose={() => setMapModalOpen(false)}
-        title="Chọn địa chỉ giao hàng trên Google Maps"
-        description="Tìm kiếm hoặc chạm vào bản đồ để ghim địa điểm nhận món."
+        title="Chọn địa chỉ giao hàng trên bản đồ"
+        description="Tìm kiếm hoặc chạm / kéo ghim trên bản đồ OpenStreetMap để chọn địa điểm nhận món."
         size="lg"
       >
         <form onSubmit={handleConfirmMapAddress} className="space-y-4">
-          <GoogleMapAddressPicker
+          <MapAddressPicker
             value={draftMapAddress}
             onChange={setDraftMapAddress}
-            title="Vị trí nhận hàng trên Google Maps"
+            title="Vị trí nhận hàng trên bản đồ"
             required
           />
           <label className="flex items-center gap-2 text-xs text-gray-700 font-medium cursor-pointer select-none">

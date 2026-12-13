@@ -21,8 +21,9 @@ import { Button, Card, ErrorState, Input, Modal, Skeleton } from '@/components/u
 import { ACTOR_LABELS, ORDER_STATUS_META, ORDER_TIMELINE_STEPS } from '@/constants/status-meta';
 import { api } from '@/lib/api-client';
 import { cn, formatDateTime, formatShortTime, formatVnd, shortId } from '@/lib/format';
-import { buildGoogleMapsPlaceUrl } from '@/lib/google-maps';
+import { buildGoogleMapsPlaceUrl } from '@/lib/maps';
 import { useAuthStore } from '@/stores/auth.store';
+import { OrderLiveTrackingCard } from './OrderLiveTrackingCard';
 
 export function OrderDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -210,6 +211,9 @@ export function OrderDetailPage() {
           </div>
         )}
       </Card>
+
+      {/* Live Shipper Location Tracking */}
+      <OrderLiveTrackingCard order={order} viewerRole={user?.role} viewerId={user?.id} />
 
       {/* Details Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

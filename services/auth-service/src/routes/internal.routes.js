@@ -11,7 +11,7 @@ const router = express.Router();
 router.get('/users/:id', async (req, res) => {
   const user = await users.findById(req.params.id);
   if (!user) throw notFound('User not found');
-  res.json(users.toUser(user));
+  res.json(await users.toUserWithContext(user, { includeAddresses: false }));
 });
 
 module.exports = router;

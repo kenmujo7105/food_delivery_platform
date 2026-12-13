@@ -7,10 +7,10 @@ class HttpError extends Error {
 }
 
 const badRequest = (msg, details) => new HttpError(400, msg, details);
-const unauthorized = (msg = 'Unauthorized') => new HttpError(401, msg);
-const forbidden = (msg = 'Forbidden') => new HttpError(403, msg);
-const notFound = (msg = 'Not found') => new HttpError(404, msg);
-const conflict = (msg) => new HttpError(409, msg);
+const unauthorized = (msg = 'Unauthorized', details) => new HttpError(401, msg, details);
+const forbidden = (msg = 'Forbidden', details) => new HttpError(403, msg, details);
+const notFound = (msg = 'Not found', details) => new HttpError(404, msg, details);
+const conflict = (msg, details) => new HttpError(409, msg, details);
 const tooManyRequests = (msg, details) => new HttpError(429, msg, details);
 
 function notFoundHandler(req, res) {

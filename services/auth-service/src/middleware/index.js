@@ -8,7 +8,15 @@ const { unauthorized, forbidden, badRequest } = require('../lib/errors');
 function requireUser(req, res, next) {
   const id = req.header('x-user-id');
   if (!id) return next(unauthorized('Missing user identity'));
-  req.user = { id, role: req.header('x-user-role'), email: req.header('x-user-email') };
+  const rawRoles = req.header('x-user-roles');
+  const role = req.header('x-user-role');
+  req.user = {
+    id,
+    role,
+    profileId: req.header('x-user-profile-id') || null,
+    roles: rawRoles ? rawRoles.split(',').filter(Boolean) : role ? [role] : [],
+    email: req.header('x-user-email'),
+  };
   next();
 }
 

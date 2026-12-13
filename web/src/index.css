@@ -48,10 +48,8 @@
   background: #9ca3af;
 }
 
-/* Đảm bảo dropdown Google Places Autocomplete hiển thị trên Modal */
-.pac-container {
-  z-index: 9999 !important;
-  border-radius: 12px;
-  margin-top: 4px;
+/* Đảm bảo Leaflet map container hiển thị gọn trong layout & modal */
+.leaflet-container {
   font-family: var(--font-sans);
+  z-index: 1;
 }

@@ -43,6 +43,22 @@ export const DEMO_ACCOUNTS: DemoAccount[] = [
     badge: 'Shipper',
   },
   {
+    label: 'Khách + Chủ quán (2 vai trò)',
+    description: '1 email sở hữu đồng thời Khách hàng & Chủ quán',
+    email: 'owner-customer@food.local',
+    password: '123456',
+    role: 'customer',
+    badge: '2 Roles',
+  },
+  {
+    label: 'Khách + Shipper (2 vai trò)',
+    description: '1 email sở hữu đồng thời Khách hàng & Shipper',
+    email: 'shipper-customer@food.local',
+    password: '123456',
+    role: 'customer',
+    badge: '2 Roles',
+  },
+  {
     label: 'Quản trị viên',
     description: 'Health Microservices, duyệt quán, user & Saga Events',
     email: 'admin@food.local',

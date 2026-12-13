@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { GoogleMapAddressPickerModal } from '@/components/GoogleMapAddressPickerModal';
+import { MapAddressPickerModal } from '@/components/MapAddressPickerModal';
 import { COLORS, formatVnd } from '@/constants/foodTheme';
 import { useAuth } from '@/context/AuthContext';
 import { useCart } from '@/context/CartContext';
@@ -119,7 +119,7 @@ export default function CheckoutScreen() {
 
   const handlePlaceOrder = async () => {
     if (!selectedAddress || selectedAddress.formattedAddress.trim().length < 5) {
-      Alert.alert('Chưa có địa chỉ', 'Vui lòng chọn địa chỉ giao hàng trên Google Maps.');
+      Alert.alert('Chưa có địa chỉ', 'Vui lòng chọn địa chỉ giao hàng trên bản đồ.');
       return;
     }
     if (!/^[0-9+]{9,15}$/.test(phone.trim())) {
@@ -161,7 +161,7 @@ export default function CheckoutScreen() {
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.section}>
           <View style={styles.rowBetween}>
-            <Text style={styles.sectionTitle}>Địa chỉ giao hàng (Google Maps)</Text>
+            <Text style={styles.sectionTitle}>Địa chỉ giao hàng</Text>
             <Pressable style={styles.mapBtn} onPress={() => setMapModalVisible(true)}>
               <Ionicons name="map-outline" size={14} color={COLORS.primary} />
               <Text style={styles.mapBtnText}>Chọn vị trí mới</Text>
@@ -197,7 +197,7 @@ export default function CheckoutScreen() {
           {!selectedAddress && (
             <Pressable style={styles.emptyAddrBtn} onPress={() => setMapModalVisible(true)}>
               <Ionicons name="location-outline" size={18} color={COLORS.primary} />
-              <Text style={styles.emptyAddrText}>Nhấn để chọn địa chỉ trên Google Maps</Text>
+              <Text style={styles.emptyAddrText}>Nhấn để chọn địa chỉ trên bản đồ</Text>
             </Pressable>
           )}
 
@@ -329,7 +329,7 @@ export default function CheckoutScreen() {
         </Pressable>
       </ScrollView>
 
-      <GoogleMapAddressPickerModal
+      <MapAddressPickerModal
         visible={mapModalVisible}
         initialValue={selectedAddress}
         title="Chọn địa chỉ giao hàng"

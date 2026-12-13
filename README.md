@@ -125,3 +125,21 @@ src/
 - **Database per service**: Auth dùng PostgreSQL, Restaurant dùng MongoDB (polyglot persistence).
 - **Internal API**: các route `/internal/*` chỉ dùng giữa các service, Gateway không công khai.
 - **Tài liệu hoá**: mỗi service tự mô tả bằng OpenAPI; Gateway gom thành một trang Swagger.
+
+## Demo theo dõi vị trí Shipper & Giả lập lộ trình (`DEMO_MODE`)
+
+Hệ thống hỗ trợ theo dõi vị trí thực của shipper trên bản đồ OpenStreetMap (Web & Mobile) theo lộ trình đường đi thật (OSRM, có fallback tự động nếu mất mạng):
+
+| Biến môi trường (`delivery-service`) | Mặc định | Ý nghĩa |
+|---|---|---|
+| `DEMO_MODE` | `true` | Hiện nút **Giả lập di chuyển** trên giao diện Shipper (tắt khi đặt `false`). |
+| `ENFORCE_GEOFENCE` | `false` | Đặt `true` khi thuyết trình để bắt buộc shipper phải tới trong phạm vi `GEOFENCE_METERS` mới được bấm **Giao thành công**. |
+| `GEOFENCE_METERS` | `150` | Bán kính hợp lệ quanh vị trí khách hàng (mét). |
+| `SIMULATE_TICK_MS` / `SIMULATE_STEPS` | `1000` / `20` | Mỗi 1 giây gửi 1 điểm tọa độ (~20 giây cho toàn chuyến đi, hỗ trợ chỉnh tốc độ 1×/2×/4×). |
+
+### Kịch bản demo nhanh (2 tab trình duyệt hoặc Web + Mobile)
+1. **Tab 1 (`customer@food.local`)**: đặt một đơn hàng và mở trang chi tiết đơn.
+2. **Tab Chủ quán (`owner@food.local`)**: xác nhận đơn (`confirmed` → `preparing` → `ready_for_pickup`).
+3. **Tab 2 (`shipper@food.local`)**: nhận đơn → bấm **Đã lấy món · Bắt đầu giao** → bấm **Giả lập di chuyển** (hoặc **Bật GPS thật**).
+4. **Quan sát Tab 1**: icon xe máy 🛵 chạy mượt theo đúng con đường thật từ Quán → Khách kèm ETA, quãng đường còn lại và cảnh báo sắp tới nơi (< 300m).
+5. Khi xe chạy tới điểm cuối → bấm **Giao thành công** để Saga hoàn tất đơn hàng.

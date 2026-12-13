@@ -25,6 +25,8 @@ const EVENT_MESSAGES = {
   'payment.refunded': (d) => `Đã hoàn ${d?.amount ? `${Number(d.amount).toLocaleString('vi-VN')}đ` : 'tiền'} vào ví`,
   'delivery.assigned': () => 'Đã có shipper nhận giao đơn hàng',
   'delivery.picked_up': () => 'Shipper đã lấy món và bắt đầu giao',
+  'delivery.nearby': (d) =>
+    `Shipper sắp tới nơi giao đơn từ ${d?.restaurantName || 'nhà hàng'}${d?.distanceMeters != null ? ` (còn ~${d.distanceMeters}m)` : ''}!`,
   'delivery.completed': () => 'Shipper đã giao đơn thành công',
 };
 
@@ -37,6 +39,11 @@ async function startConsumers() {
       const { type, data, payload } = content;
       const eventData = data || payload || {};
       const recipients = [eventData.customerId, eventData.restaurantOwnerId, eventData.shipperId].filter(Boolean);
+      const recipientRoles = {
+        ...(eventData.customerId ? { customer: eventData.customerId } : {}),
+        ...(eventData.restaurantOwnerId ? { restaurant_owner: eventData.restaurantOwnerId } : {}),
+        ...(eventData.shipperId ? { shipper: eventData.shipperId } : {}),
+      };
       const formatter = EVENT_MESSAGES[type];
 
       const notification = {
@@ -45,6 +52,7 @@ async function startConsumers() {
         message: formatter ? formatter(eventData) : `Cập nhật sự kiện ${type}`,
         payload: eventData,
         recipients,
+        recipientRoles,
         createdAt: new Date().toISOString()
       };
       
