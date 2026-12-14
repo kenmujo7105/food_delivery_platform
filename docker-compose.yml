@@ -10,6 +10,7 @@ services:
   # ───────────────────────── Hạ tầng ─────────────────────────
   consul:
     image: hashicorp/consul:1.20
+    restart: unless-stopped
     command: agent -dev -client=0.0.0.0 -ui
     ports:
       - "8500:8500"
@@ -21,6 +22,7 @@ services:
 
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
+    restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
@@ -35,6 +37,7 @@ services:
 
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
@@ -51,6 +54,7 @@ services:
 
   mongo:
     image: mongo:7
+    restart: unless-stopped
     ports:
       - "27017:27017"
     volumes:

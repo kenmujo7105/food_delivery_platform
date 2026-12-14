@@ -194,7 +194,8 @@ const DEMO_USERS = [
     email: 'admin@food.local',
     fullName: 'Quản trị viên',
     roles: ['admin'],
-    phone: '0900000001',
+    phone: '0909100001',
+    legacyPhone: '0900000001',
     address: '86 Lê Thánh Tôn, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh',
     lat: 10.7769,
     lng: 106.7009,
@@ -205,7 +206,8 @@ const DEMO_USERS = [
     email: 'owner@food.local',
     fullName: 'Chủ quán Phở Hà Nội',
     roles: ['restaurant_owner'],
-    phone: '0900000002',
+    phone: '0909100002',
+    legacyPhone: '0900000002',
     address: '123 Lê Lợi, Phường Bến Thành, Quận 1, TP. Hồ Chí Minh',
     lat: 10.7731,
     lng: 106.6983,
@@ -216,7 +218,8 @@ const DEMO_USERS = [
     email: 'owner2@food.local',
     fullName: 'Chủ quán Sushi Tokyo',
     roles: ['restaurant_owner'],
-    phone: '0900000005',
+    phone: '0909100005',
+    legacyPhone: '0900000005',
     address: '45 Nguyễn Huệ, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh',
     lat: 10.7745,
     lng: 106.7037,
@@ -227,7 +230,8 @@ const DEMO_USERS = [
     email: 'customer@food.local',
     fullName: 'Nguyễn Văn Khách',
     roles: ['customer'],
-    phone: '0900000003',
+    phone: '0909100003',
+    legacyPhone: '0900000003',
     address: '268 Lý Thường Kiệt, Phường 14, Quận 10, TP. Hồ Chí Minh',
     lat: 10.7721,
     lng: 106.6579,
@@ -238,7 +242,8 @@ const DEMO_USERS = [
     email: 'shipper@food.local',
     fullName: 'Trần Văn Giao',
     roles: ['shipper'],
-    phone: '0900000004',
+    phone: '0909100004',
+    legacyPhone: '0900000004',
     address: '135B Trần Hưng Đạo, Phường Cầu Ông Lãnh, Quận 1, TP. Hồ Chí Minh',
     lat: 10.7661,
     lng: 106.6946,
@@ -252,7 +257,8 @@ const DEMO_USERS = [
     profileOverrides: {
       restaurant_owner: { displayName: 'Bếp Nhà Khôi', metadata: { businessName: 'Bếp Nhà Khôi' } },
     },
-    phone: '0900000006',
+    phone: '0909100006',
+    legacyPhone: '0900000006',
     address: '190 Pasteur, Phường Võ Thị Sáu, Quận 3, TP. Hồ Chí Minh',
     lat: 10.7824,
     lng: 106.6921,
@@ -266,7 +272,8 @@ const DEMO_USERS = [
     profileOverrides: {
       shipper: { displayName: 'Tài xế Quốc Bảo', metadata: { vehicleType: 'motorbike', licensePlate: '59X1-678.90' } },
     },
-    phone: '0900000007',
+    phone: '0909100007',
+    legacyPhone: '0900000007',
     address: '320 Điện Biên Phủ, Phường 11, Quận 10, TP. Hồ Chí Minh',
     lat: 10.7712,
     lng: 106.6789,
@@ -282,11 +289,24 @@ async function seed() {
       `INSERT INTO users (id, email, password_hash, full_name, phone, address, role, default_role, last_active_role, email_verified)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $7, TRUE)
        ON CONFLICT (email) DO UPDATE SET
+         phone = CASE
+           WHEN users.phone IS NULL OR users.phone = $8 THEN EXCLUDED.phone
+           ELSE users.phone
+         END,
          address = COALESCE(users.address, EXCLUDED.address),
          default_role = COALESCE(users.default_role, EXCLUDED.default_role),
          last_active_role = COALESCE(users.last_active_role, EXCLUDED.last_active_role)`,
-      [u.id, u.email, hash, u.fullName, u.phone, u.address, primaryRole],
+      [u.id, u.email, hash, u.fullName, u.phone, u.address, primaryRole, u.legacyPhone || null],
     );
+
+    if (u.legacyPhone) {
+      await db.query(
+        `UPDATE role_profiles
+         SET contact_phone = $2, updated_at = NOW()
+         WHERE user_id = $1 AND contact_phone = $3`,
+        [u.id, u.phone, u.legacyPhone],
+      );
+    }
 
     const { rows: userRows } = await db.query('SELECT id FROM users WHERE email = $1', [u.email]);
     const userId = userRows[0]?.id;
