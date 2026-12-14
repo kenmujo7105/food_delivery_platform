@@ -6,9 +6,13 @@ import type { UserRole } from '@/types/api';
 export function RequireAuth() {
   const token = useAuthStore((s) => s.token);
   const user = useAuthStore((s) => s.user);
+  const justLoggedOut = useAuthStore((s) => s.justLoggedOut);
   const location = useLocation();
 
   if (!token || !user) {
+    if (justLoggedOut) {
+      return <Navigate to="/login" replace />;
+    }
     const redirect = encodeURIComponent(location.pathname + location.search);
     return <Navigate to={`/login?redirect=${redirect}`} replace />;
   }
@@ -17,9 +21,13 @@ export function RequireAuth() {
 
 export function RequireRole({ allowed }: { allowed: UserRole[] }) {
   const user = useAuthStore((s) => s.user);
+  const justLoggedOut = useAuthStore((s) => s.justLoggedOut);
   const location = useLocation();
 
   if (!user) {
+    if (justLoggedOut) {
+      return <Navigate to="/login" replace />;
+    }
     const redirect = encodeURIComponent(location.pathname + location.search);
     return <Navigate to={`/login?redirect=${redirect}`} replace />;
   }

@@ -176,13 +176,22 @@ async function sagaTests({ owner, owner2, customer, admin }) {
     trackCfg,
   );
 
-  // Chờ delivery được tạo bất đồng bộ (Saga)
+  // Chờ delivery được tạo và đồng bộ ready_for_pickup (Saga)
   const getDeliveries = () => call('GET', '/api/deliveries', { token: shipper });
-  const dList = await waitFor(getDeliveries, (res) => Array.isArray(res.data) && res.data.some((d) => d.order_id === o1.data.id));
+  const dList = await waitFor(
+    getDeliveries,
+    (res) => Array.isArray(res.data) && res.data.some((d) => d.order_id === o1.data.id && d.order_status === 'ready_for_pickup'),
+  );
   const delivery = Array.isArray(dList?.data) ? dList.data.find((d) => d.order_id === o1.data.id) : null;
-  check('Delivery được tạo khi đơn hàng confirmed', !!delivery, delivery);
+  check('Delivery được tạo và đồng bộ ready_for_pickup', !!delivery, delivery);
 
   if (delivery && shipper) {
+    const badJump = await call('PATCH', `/api/deliveries/${delivery.id}/status`, {
+      token: shipper,
+      body: { status: 'delivered' },
+    });
+    check('Chặn nhảy cóc pending -> delivered -> 409', badJump.status === 409, badJump);
+
     const picked = await call('PATCH', `/api/deliveries/${delivery.id}/status`, {
       token: shipper,
       body: { status: 'picking_up' },
@@ -262,10 +271,63 @@ async function sagaTests({ owner, owner2, customer, admin }) {
 
     const o1Delivered = await waitFor(getOrder(o1.data.id), (o) => o.status === 'delivered');
     check('Saga đồng bộ đơn hàng -> delivered', o1Delivered.status === 'delivered', o1Delivered?.status);
+
+    const reopenDelivered = await call('PATCH', `/api/deliveries/${delivery.id}/status`, {
+      token: shipper,
+      body: { status: 'picking_up' },
+    });
+    check('Chặn mở lại đơn đã giao (delivered -> picking_up) -> 409', reopenDelivered.status === 409, reopenDelivered);
   }
 
-  const notifs = await call('GET', '/api/notifications', { token: admin });
-  check('Notification bắt được các sự kiện', notifs.status === 200 && notifs.data?.length > 0, notifs.data?.length);
+  // 9. Kiểm tra chặn lấy hàng sớm (trước ready_for_pickup) & delivery.failed hoàn tiền ví
+  const o5 = await placeOrder(1, 'wallet');
+  await waitFor(getOrder(o5.data.id), (o) => o.status === 'placed');
+  await setStatus(o5.data.id, 'confirmed');
+  const d5List = await waitFor(
+    getDeliveries,
+    (res) => Array.isArray(res.data) && res.data.some((d) => d.order_id === o5.data.id),
+  );
+  const d5 = Array.isArray(d5List?.data) ? d5List.data.find((d) => d.order_id === o5.data.id) : null;
+  if (d5 && shipper) {
+    await call('PATCH', `/api/deliveries/${d5.id}/status`, { token: shipper, body: { status: 'picking_up' } });
+    const earlyDeliver = await call('PATCH', `/api/deliveries/${d5.id}/status`, { token: shipper, body: { status: 'delivering' } });
+    check('Chặn shipper chuyển delivering khi quán chưa ready_for_pickup -> 409', earlyDeliver.status === 409, earlyDeliver);
+
+    await setStatus(o5.data.id, 'preparing');
+    await setStatus(o5.data.id, 'ready_for_pickup');
+    await waitFor(
+      getDeliveries,
+      (res) => Array.isArray(res.data) && res.data.some((d) => d.id === d5.id && d.order_status === 'ready_for_pickup'),
+    );
+    await call('PATCH', `/api/deliveries/${d5.id}/status`, { token: shipper, body: { status: 'delivering' } });
+    await waitFor(getOrder(o5.data.id), (o) => o.status === 'delivering');
+    await call('PATCH', `/api/deliveries/${d5.id}/status`, {
+      token: shipper,
+      body: { status: 'failed', reason: 'Không liên lạc được khách' },
+    });
+    const o5Failed = await waitFor(getOrder(o5.data.id), (o) => o.status === 'cancelled' && o.payment.status === 'refunded');
+    check(
+      'delivery.failed -> Order huỷ & Payment hoàn tiền ví',
+      o5Failed.status === 'cancelled' && o5Failed.payment.status === 'refunded' && (await balance()) === 135000,
+      { status: o5Failed.status, payment: o5Failed.payment.status, balance: await balance() },
+    );
+  }
+
+  const notifs = await waitFor(
+    () => call('GET', '/api/notifications', { token: admin }),
+    (res) =>
+      Array.isArray(res.data) &&
+      res.data.some((n) => n.type.startsWith('payment.')) &&
+      res.data.some((n) => n.type.startsWith('delivery.')),
+  );
+  check(
+    'Notification bắt đủ sự kiện order.*, payment.*, delivery.*',
+    notifs.status === 200 &&
+      notifs.data.some((n) => n.type.startsWith('order.')) &&
+      notifs.data.some((n) => n.type.startsWith('payment.')) &&
+      notifs.data.some((n) => n.type.startsWith('delivery.')),
+    { total: notifs.data?.length, types: [...new Set((notifs.data || []).map((n) => n.type))] },
+  );
 }
 
 async function multiRoleTests({ admin }) {
@@ -486,6 +548,8 @@ async function main() {
   console.log('Hạ tầng');
   const health = await call('GET', '/health');
   check('Tất cả service UP', health.status === 200, health.data);
+  const notifSpec = await call('GET', '/docs/specs/notification-service');
+  check('Swagger spec notification-service -> 200', notifSpec.status === 200 && !!notifSpec.data?.openapi, notifSpec);
 
   console.log('\nAuth Service');
   const badLogin = await call('POST', '/api/auth/login', { body: { email: 'customer@food.local', password: 'wrong' } });

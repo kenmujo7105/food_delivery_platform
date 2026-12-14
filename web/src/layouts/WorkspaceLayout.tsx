@@ -78,8 +78,10 @@ export function WorkspaceLayout({ role }: { role: Exclude<UserRole, 'customer'> 
   function handleLogout() {
     logout();
     qc.clear();
-    navigate('/login');
+    navigate('/login', { replace: true });
   }
+
+  const displayName = user?.activeProfile?.displayName || user?.fullName;
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-gray-950 text-gray-200">
@@ -140,7 +142,7 @@ export function WorkspaceLayout({ role }: { role: Exclude<UserRole, 'customer'> 
       <div className="p-3 border-t border-white/10">
         <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-white/5">
           <div className="min-w-0">
-            <p className="text-xs font-bold text-white truncate">{user?.fullName}</p>
+            <p className="text-xs font-bold text-white truncate">{displayName}</p>
             <p className="text-[11px] text-gray-400 truncate">{user?.email}</p>
           </div>
           <button

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { AlertCircle, ChevronLeft, ChevronRight, Eye, EyeOff, Inbox, Loader2, X } from 'lucide-react';
 import { cn } from '@/lib/format';
 
@@ -54,8 +54,10 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
 }
 
 export const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ className, label, error, hint, id, ...props }, ref) => {
-    const inputId = id || (label ? `in-${label.toLowerCase().replace(/\s+/g, '-')}` : undefined);
+  ({ className, label, error, hint, id, name, ...props }, ref) => {
+    const autoId = useId();
+    const inputId = id || autoId;
+    const inputName = name || inputId;
     return (
       <div className="space-y-1.5">
         {label && (
@@ -66,6 +68,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
         <input
           ref={ref}
           id={inputId}
+          name={inputName}
           className={cn(
             'w-full h-10 px-3.5 rounded-xl border bg-white text-sm text-gray-900 placeholder:text-gray-400 transition focus:outline-none focus:ring-2 focus:ring-[#EE4D2D]/20 focus:border-[#EE4D2D]',
             error ? 'border-red-400 focus:border-red-500 focus:ring-red-200' : 'border-gray-200',
@@ -87,9 +90,11 @@ Input.displayName = 'Input';
 export type PasswordInputProps = Omit<InputProps, 'type'>;
 
 export const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputProps>(
-  ({ className, label, error, hint, id, ...props }, ref) => {
+  ({ className, label, error, hint, id, name, ...props }, ref) => {
     const [visible, setVisible] = useState(false);
-    const inputId = id || (label ? `pw-${label.toLowerCase().replace(/\s+/g, '-')}` : undefined);
+    const autoId = useId();
+    const inputId = id || autoId;
+    const inputName = name || inputId;
 
     return (
       <div className="space-y-1.5">
@@ -102,6 +107,7 @@ export const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputPro
           <input
             ref={ref}
             id={inputId}
+            name={inputName}
             type={visible ? 'text' : 'password'}
             className={cn(
               'w-full h-10 pl-3.5 pr-10 rounded-xl border bg-white text-sm text-gray-900 placeholder:text-gray-400 transition focus:outline-none focus:ring-2 focus:ring-[#EE4D2D]/20 focus:border-[#EE4D2D]',
@@ -137,8 +143,10 @@ export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextArea
 }
 
 export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
-  ({ className, label, error, id, ...props }, ref) => {
-    const inputId = id || (label ? `ta-${label.toLowerCase().replace(/\s+/g, '-')}` : undefined);
+  ({ className, label, error, id, name, ...props }, ref) => {
+    const autoId = useId();
+    const inputId = id || autoId;
+    const inputName = name || inputId;
     return (
       <div className="space-y-1.5">
         {label && (
@@ -149,6 +157,7 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
         <textarea
           ref={ref}
           id={inputId}
+          name={inputName}
           className={cn(
             'w-full px-3.5 py-2.5 rounded-xl border bg-white text-sm text-gray-900 placeholder:text-gray-400 transition focus:outline-none focus:ring-2 focus:ring-[#EE4D2D]/20 focus:border-[#EE4D2D]',
             error ? 'border-red-400' : 'border-gray-200',

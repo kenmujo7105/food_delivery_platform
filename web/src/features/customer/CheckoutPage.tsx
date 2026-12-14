@@ -454,6 +454,8 @@ export function CheckoutPage() {
           />
           <label className="flex items-center gap-2 text-xs text-gray-700 font-medium cursor-pointer select-none">
             <input
+              id="checkout-save-address"
+              name="saveToBook"
               type="checkbox"
               checked={saveToBook}
               onChange={(e) => setSaveToBook(e.target.checked)}

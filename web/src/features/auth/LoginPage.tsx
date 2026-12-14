@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -69,9 +69,14 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
 
   const setSession = useAuthStore((s) => s.setSession);
+  const clearLogoutFlag = useAuthStore((s) => s.clearLogoutFlag);
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const qc = useQueryClient();
+
+  useEffect(() => {
+    clearLogoutFlag();
+  }, [clearLogoutFlag]);
 
   function finishLogin(accessToken: string, user: User, customMessage?: string) {
     setSession(accessToken, user);

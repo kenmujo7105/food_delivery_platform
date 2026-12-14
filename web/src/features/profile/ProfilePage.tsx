@@ -645,6 +645,14 @@ export function ProfilePage() {
           </Link>
         </div>
         <form onSubmit={onChangePassword} className="space-y-4">
+          <input
+            type="email"
+            name="username"
+            autoComplete="username"
+            value={activeUser?.email || ''}
+            readOnly
+            hidden
+          />
           {requiresCurrentPassword && (
             <PasswordInput
               label="Mật khẩu hiện tại"
@@ -699,6 +707,8 @@ export function ProfilePage() {
           {(!editingAddress || !editingAddress.isDefault) && (
             <label className="flex items-center gap-2 text-xs text-gray-700 font-medium cursor-pointer select-none">
               <input
+                id="profile-address-default"
+                name="isDefault"
                 type="checkbox"
                 checked={draftSetDefault}
                 onChange={(e) => setDraftSetDefault(e.target.checked)}

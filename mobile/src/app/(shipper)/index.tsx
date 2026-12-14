@@ -721,14 +721,20 @@ export default function ShipperDeliveriesScreen() {
 
             {item.status === 'picking_up' && (
               <Pressable
-                style={[styles.btn, styles.btnInfo]}
-                disabled={busy}
+                style={[
+                  styles.btn,
+                  styles.btnInfo,
+                  stage && !stage.ready && { opacity: 0.5 },
+                ]}
+                disabled={busy || Boolean(stage && !stage.ready)}
                 onPress={() => updateStatus(item.id, 'delivering')}
               >
                 {busy ? (
                   <ActivityIndicator color="#fff" size="small" />
                 ) : (
-                  <Text style={styles.btnText}>Đã lấy món · Bắt đầu giao</Text>
+                  <Text style={styles.btnText}>
+                    {stage && !stage.ready ? 'Chờ quán xong món...' : 'Đã lấy món · Bắt đầu giao'}
+                  </Text>
                 )}
               </Pressable>
             )}

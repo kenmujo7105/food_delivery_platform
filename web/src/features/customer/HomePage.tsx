@@ -70,7 +70,10 @@ export function HomePage() {
           <div className="mt-5 relative max-w-xl">
             <Search className="h-4 w-4 text-gray-400 absolute left-4 top-1/2 -translate-y-1/2" />
             <input
+              id="home-restaurant-search"
+              name="search"
               type="text"
+              aria-label="Tìm kiếm nhà hàng hoặc món ăn"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Tìm theo tên quán, món ăn hoặc địa chỉ (VD: Phở, Sushi, Q.1)..."
@@ -122,6 +125,9 @@ export function HomePage() {
         <div className="flex items-center gap-2 shrink-0">
           <span className="text-xs text-gray-500">Sắp xếp:</span>
           <select
+            id="home-restaurant-sort"
+            name="sort"
+            aria-label="Sắp xếp nhà hàng"
             value={sort}
             onChange={(e) => {
               setSort(e.target.value as SortOption);

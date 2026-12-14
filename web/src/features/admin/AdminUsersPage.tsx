@@ -82,7 +82,10 @@ export function AdminUsersPage() {
         <div className="relative flex-1">
           <Search className="h-4 w-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
+            id="admin-users-search"
+            name="search"
             type="text"
+            aria-label="Tìm kiếm người dùng"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Tìm theo tên hoặc email..."
@@ -90,6 +93,9 @@ export function AdminUsersPage() {
           />
         </div>
         <select
+          id="admin-users-role"
+          name="role"
+          aria-label="Lọc theo vai trò"
           value={role}
           onChange={(e) => {
             setRole(e.target.value as UserRole | '');

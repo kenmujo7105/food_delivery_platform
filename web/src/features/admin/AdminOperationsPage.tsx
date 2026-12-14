@@ -103,6 +103,9 @@ export function AdminOperationsPage() {
         <div className="space-y-4">
           <div className="flex items-center gap-2">
             <select
+              id="admin-ops-order-status"
+              name="orderStatus"
+              aria-label="Lọc theo trạng thái đơn hàng"
               value={orderStatus}
               onChange={(e) => {
                 setOrderStatus(e.target.value);
@@ -201,6 +204,9 @@ export function AdminOperationsPage() {
         <div className="space-y-4">
           <div className="flex items-center gap-2">
             <select
+              id="admin-ops-payment-status"
+              name="paymentStatus"
+              aria-label="Lọc theo trạng thái thanh toán"
               value={paymentStatus}
               onChange={(e) => {
                 setPaymentStatus(e.target.value as PaymentRecordStatus | '');

@@ -26,6 +26,29 @@ import { ShipperTrackingPanel } from './ShipperTrackingPanel';
 import { useGpsTracker } from './useGpsTracker';
 import { useRouteSimulator } from './useRouteSimulator';
 
+const ORDER_STAGE_HINT: Record<string, { label: string; ready: boolean; cls: string }> = {
+  confirmed: {
+    label: 'Quán mới xác nhận · Chưa sẵn sàng lấy',
+    ready: false,
+    cls: 'bg-amber-50 text-amber-800 border-amber-200',
+  },
+  preparing: {
+    label: 'Quán đang chế biến món...',
+    ready: false,
+    cls: 'bg-orange-50 text-orange-800 border-orange-200',
+  },
+  ready_for_pickup: {
+    label: 'Món đã xong · Sẵn sàng lấy hàng',
+    ready: true,
+    cls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  },
+  cancelled: {
+    label: 'Đơn đã bị huỷ',
+    ready: false,
+    cls: 'bg-red-50 text-red-700 border-red-200',
+  },
+};
+
 export function ShipperDeliveriesPage() {
   const user = useAuthStore((s) => s.user);
   const qc = useQueryClient();
@@ -144,15 +167,22 @@ export function ShipperDeliveriesPage() {
       );
     }
     if (d.status === 'picking_up') {
+      const kitchenReady = !d.order_status || d.order_status === 'ready_for_pickup';
       return (
         <Button
           size="sm"
           className="w-full sm:w-auto"
+          disabled={!kitchenReady}
+          title={
+            kitchenReady
+              ? 'Xác nhận đã lấy món và bắt đầu giao'
+              : 'Chờ nhà hàng báo sẵn sàng lấy món (ready_for_pickup)'
+          }
           loading={updateStatus.isPending}
           onClick={() => updateStatus.mutate({ id: d.id, status: 'delivering' })}
         >
           <Package className="h-4 w-4" />
-          Đã lấy món · Bắt đầu giao
+          {kitchenReady ? 'Đã lấy món · Bắt đầu giao' : 'Chờ quán xong món...'}
         </Button>
       );
     }
@@ -197,8 +227,8 @@ export function ShipperDeliveriesPage() {
             Sàn nhận đơn & Vận chuyển
           </h1>
           <p className="text-xs text-gray-500 mt-0.5">
-            Đơn xuất hiện tự động khi Chủ quán báo <span className="font-mono">ready_for_pickup</span>. Mọi bước cập
-            nhật sẽ phát sự kiện Outbox tới Order & Payment Service.
+            Đơn xuất hiện ngay khi Chủ quán xác nhận (<span className="font-mono">confirmed</span>) để nhận trước; bạn
+            chỉ bắt đầu giao sau khi quán báo <span className="font-mono">ready_for_pickup</span>.
           </p>
         </div>
 
@@ -261,9 +291,10 @@ export function ShipperDeliveriesPage() {
           }
         />
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 items-start gap-4">
           {visibleList.map((d) => {
             const isCod = d.payment_method === 'cod';
+            const stageHint = d.order_status ? ORDER_STAGE_HINT[d.order_status] : null;
             return (
               <Card key={d.id} className="p-5 flex flex-col justify-between gap-4">
                 <div className="space-y-3">
@@ -354,6 +385,13 @@ export function ShipperDeliveriesPage() {
                       )}
                     </div>
                   </div>
+
+                  {/* Tiến độ bếp cho đơn chưa giao xong */}
+                  {stageHint && (d.status === 'pending' || d.status === 'picking_up') && (
+                    <div className={cn('rounded-xl border px-3 py-2 text-[11px] font-semibold', stageHint.cls)}>
+                      {stageHint.label}
+                    </div>
+                  )}
 
                   {/* Bản đồ theo dõi trực tiếp + GPS / Giả lập lộ trình khi đang giao */}
                   {d.status === 'delivering' && (d.shipper_id === user?.id || user?.role === 'admin') && (

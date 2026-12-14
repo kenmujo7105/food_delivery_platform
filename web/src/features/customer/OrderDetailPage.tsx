@@ -172,8 +172,9 @@ export function OrderDetailPage() {
           <div className="overflow-x-auto pb-2">
             <div className="min-w-[600px] grid grid-cols-7 gap-2 relative">
               {ORDER_TIMELINE_STEPS.map((s, idx) => {
-                const done = idx < currentStep;
-                const active = idx === currentStep;
+                const isFinalDone = order.status === 'delivered' && idx === currentStep;
+                const done = idx < currentStep || isFinalDone;
+                const active = idx === currentStep && !isFinalDone;
                 return (
                   <div key={s.status} className="flex flex-col items-center text-center relative">
                     {idx > 0 && (

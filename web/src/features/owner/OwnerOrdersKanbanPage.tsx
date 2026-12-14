@@ -89,8 +89,8 @@ export function OwnerOrdersKanbanPage() {
             Điều phối đơn bếp (Kanban)
           </h1>
           <p className="text-xs text-gray-500 mt-0.5">
-            Xác nhận, chế biến và báo sẵn sàng — khi đơn sang <span className="font-mono">ready_for_pickup</span>,
-            Delivery Service sẽ tự động tạo phiếu giao cho Shipper qua RabbitMQ.
+            Khi quán xác nhận (<span className="font-mono">confirmed</span>), Delivery Service tự tạo phiếu giao cho
+            Shipper nhận trước; Shipper chỉ bắt đầu giao sau khi quán báo <span className="font-mono">ready_for_pickup</span>.
           </p>
         </div>
 

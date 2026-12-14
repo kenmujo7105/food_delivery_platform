@@ -33,7 +33,7 @@ export function StorefrontLayout() {
   function handleLogout() {
     logout();
     qc.clear();
-    navigate('/');
+    navigate('/', { replace: true });
   }
 
   return (

@@ -32,6 +32,8 @@ declare global {
 }
 
 let gsiScriptPromise: Promise<void> | null = null;
+let initializedClientId: string | null = null;
+let activeCredentialCallback: ((credential: string) => void) | null = null;
 
 function loadGoogleScript(): Promise<void> {
   if (typeof window === 'undefined') return Promise.resolve();
@@ -110,16 +112,20 @@ export function GoogleAuthButton({ mode, disabled, onCredential }: GoogleAuthBut
     loadGoogleScript()
       .then(() => {
         if (cancelled || !containerRef.current || !window.google?.accounts?.id) return;
-        window.google.accounts.id.initialize({
-          client_id: googleClientId,
-          callback: (res) => {
-            if (res?.credential) {
-              callbackRef.current(res.credential);
-            }
-          },
-          auto_select: false,
-          cancel_on_tap_outside: true,
-        });
+        activeCredentialCallback = (credential: string) => callbackRef.current(credential);
+        if (initializedClientId !== googleClientId) {
+          window.google.accounts.id.initialize({
+            client_id: googleClientId,
+            callback: (res) => {
+              if (res?.credential && activeCredentialCallback) {
+                activeCredentialCallback(res.credential);
+              }
+            },
+            auto_select: false,
+            cancel_on_tap_outside: true,
+          });
+          initializedClientId = googleClientId;
+        }
         containerRef.current.innerHTML = '';
         const width = Math.min(Math.max(containerRef.current.offsetWidth || 360, 260), 420);
         window.google.accounts.id.renderButton(containerRef.current, {
