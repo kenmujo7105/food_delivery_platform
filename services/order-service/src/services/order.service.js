@@ -25,8 +25,8 @@ const TRANSITIONS = {
   placed: { confirmed: ['restaurant_owner'], cancelled: ['customer', 'restaurant_owner', 'admin'] },
   confirmed: { preparing: ['restaurant_owner'], cancelled: ['restaurant_owner', 'admin'] },
   preparing: { ready_for_pickup: ['restaurant_owner'] },
-  ready_for_pickup: { delivering: ['system', 'admin'] },
-  delivering: { delivered: ['system', 'admin'] },
+  ready_for_pickup: { delivering: ['system', 'admin'], cancelled: ['system', 'admin'] },
+  delivering: { delivered: ['system', 'admin'], cancelled: ['system', 'admin'] },
   delivered: {},
   cancelled: {},
 };

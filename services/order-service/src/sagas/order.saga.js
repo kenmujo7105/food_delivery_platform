@@ -72,6 +72,22 @@ const handlers = {
     await transition(client, row, 'delivered', { actor: 'system', note: 'Giao hàng thành công' });
   },
 
+  /** Giao hàng thất bại (Delivery Service) -> huỷ đơn & kích hoạt hoàn tiền ví nếu đã thanh toán */
+  'delivery.failed': async (client, data) => {
+    const row = await lockOrder(client, data.orderId);
+    if (!row || !['ready_for_pickup', 'delivering'].includes(row.status)) return;
+    const reason = data.reason || 'Shipper báo giao hàng thất bại';
+    const patch = { cancelReason: reason };
+    if (row.payment_status === 'paid') {
+      patch.paymentStatus = 'refund_pending';
+    }
+    await transition(client, row, 'cancelled', {
+      actor: 'system',
+      note: reason,
+      patch,
+    });
+  },
+
   /** Shipper được gán cho đơn – lưu lại để shipper xem được chi tiết đơn */
   'delivery.assigned': async (client, data) => {
     const row = await lockOrder(client, data.orderId);

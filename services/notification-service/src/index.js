@@ -20,14 +20,63 @@ const EVENT_MESSAGES = {
   'order.delivering': (d) => `Shipper đang giao đơn từ ${d?.restaurantName || 'nhà hàng'}`,
   'order.delivered': (d) => `Đơn tại ${d?.restaurantName || 'nhà hàng'} đã giao thành công`,
   'order.cancelled': (d) => `Đơn hàng đã bị huỷ${d?.cancelReason ? `: ${d.cancelReason}` : ''}`,
+  'order.shipper_assigned': () => 'Đơn hàng đã được phân công shipper',
   'payment.succeeded': (d) => `Thanh toán ${d?.amount ? `${Number(d.amount).toLocaleString('vi-VN')}đ` : ''} thành công`,
   'payment.failed': (d) => `Thanh toán thất bại${d?.reason ? `: ${d.reason}` : ''}`,
   'payment.refunded': (d) => `Đã hoàn ${d?.amount ? `${Number(d.amount).toLocaleString('vi-VN')}đ` : 'tiền'} vào ví`,
+  'payment.collected': (d) => `Đã thu tiền COD ${d?.amount ? `${Number(d.amount).toLocaleString('vi-VN')}đ` : ''}`,
   'delivery.assigned': () => 'Đã có shipper nhận giao đơn hàng',
   'delivery.picked_up': () => 'Shipper đã lấy món và bắt đầu giao',
   'delivery.nearby': (d) =>
     `Shipper sắp tới nơi giao đơn từ ${d?.restaurantName || 'nhà hàng'}${d?.distanceMeters != null ? ` (còn ~${d.distanceMeters}m)` : ''}!`,
   'delivery.completed': () => 'Shipper đã giao đơn thành công',
+  'delivery.failed': (d) => `Giao hàng thất bại${d?.reason ? `: ${d.reason}` : ''}`,
+};
+
+const OPENAPI_SPEC = {
+  openapi: '3.0.3',
+  info: {
+    title: 'Notification Service API',
+    version: '1.1.0',
+    description: 'Tiêu thụ các Domain Event (order.*, payment.*, delivery.*) từ RabbitMQ và cung cấp luồng thông báo theo người dùng / Admin Live Feed.',
+  },
+  components: {
+    securitySchemes: {
+      bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+    },
+    schemas: {
+      NotificationItem: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          type: { type: 'string', example: 'delivery.nearby' },
+          message: { type: 'string' },
+          payload: { type: 'object' },
+          recipients: { type: 'array', items: { type: 'string' } },
+          createdAt: { type: 'string', format: 'date-time' },
+        },
+      },
+    },
+  },
+  paths: {
+    '/notifications': {
+      get: {
+        summary: 'Lấy danh sách thông báo gần nhất (Admin xem toàn bộ, người dùng xem thông báo của mình)',
+        tags: ['Notifications'],
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'Danh sách tối đa 100 thông báo gần nhất',
+            content: {
+              'application/json': {
+                schema: { type: 'array', items: { $ref: '#/components/schemas/NotificationItem' } },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
 };
 
 async function startConsumers() {
@@ -72,6 +121,7 @@ async function startConsumers() {
 }
 
 app.get('/health', (req, res) => res.json({ status: 'UP' }));
+app.get('/openapi.json', (req, res) => res.json(OPENAPI_SPEC));
 
 app.get('/api/notifications', (req, res) => {
   const role = req.headers['x-user-role'];

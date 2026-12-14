@@ -62,7 +62,10 @@ async function handleEvent(msg) {
            customer_phone = COALESCE(EXCLUDED.customer_phone, deliveries.customer_phone),
            total = COALESCE(EXCLUDED.total, deliveries.total),
            payment_method = COALESCE(EXCLUDED.payment_method, deliveries.payment_method),
-           order_status = 'confirmed',
+           order_status = CASE
+             WHEN deliveries.order_status IN ('preparing', 'ready_for_pickup', 'cancelled') THEN deliveries.order_status
+             ELSE 'confirmed'
+           END,
            updated_at = CURRENT_TIMESTAMP`,
         [
           orderId,

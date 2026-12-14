@@ -33,6 +33,7 @@ async function connectRabbitMQ() {
           'x-dead-letter-routing-key': 'dlq.delivery'
         }
       });
+      await channel.prefetch(1);
 
       console.log('Delivery Service connected to RabbitMQ');
       return channel;

@@ -14,6 +14,14 @@ const EVENT_MAP = {
   failed: 'delivery.failed',
 };
 
+const ALLOWED_TRANSITIONS = {
+  pending: ['picking_up', 'failed'],
+  picking_up: ['delivering', 'failed'],
+  delivering: ['delivered', 'failed'],
+  delivered: [],
+  failed: [],
+};
+
 function requireShipperOrAdmin(req, res, next) {
   const role = req.headers['x-user-role'];
   if (!['shipper', 'admin'].includes(role)) {
@@ -116,6 +124,30 @@ router.patch('/:id/status', async (req, res) => {
       return res.status(403).json({ error: { message: 'Bạn không thể tự nhận giao đơn hàng do chính mình đặt' } });
     }
 
+    const allowedNext = ALLOWED_TRANSITIONS[current.status] || [];
+    if (!allowedNext.includes(status)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        error: {
+          message: `Không thể chuyển trạng thái giao hàng từ '${current.status}' sang '${status}'`,
+          code: 'INVALID_DELIVERY_TRANSITION',
+          currentStatus: current.status,
+          requestedStatus: status,
+        },
+      });
+    }
+
+    if (status === 'delivering' && current.order_status && current.order_status !== 'ready_for_pickup') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        error: {
+          message: 'Nhà hàng chưa báo sẵn sàng lấy món (ready_for_pickup). Vui lòng chờ quán hoàn tất chế biến.',
+          code: 'ORDER_NOT_READY_FOR_PICKUP',
+          orderStatus: current.order_status,
+        },
+      });
+    }
+
     // Kiểm tra geofence khi Shipper bấm "Giao thành công" (nếu ENFORCE_GEOFENCE=true)
     if (
       status === 'delivered' &&
@@ -180,15 +212,18 @@ router.patch('/:id/status', async (req, res) => {
 
     const delivery = rows[0];
 
-    // Emit event matching Order Service Saga handlers (delivery.assigned / delivery.picked_up / delivery.completed)
+    // Emit event matching Order Service Saga handlers (delivery.assigned / delivery.picked_up / delivery.completed / delivery.failed)
     const eventId = crypto.randomUUID();
     const eventType = EVENT_MAP[status];
+    const reason = typeof req.body?.reason === 'string' && req.body.reason.trim() ? req.body.reason.trim() : undefined;
     const payload = JSON.stringify({
       deliveryId: delivery.id,
       orderId: delivery.order_id,
       customerId: delivery.customer_id,
       shipperId: delivery.shipper_id,
-      status: delivery.status
+      restaurantName: delivery.restaurant_name || null,
+      status: delivery.status,
+      ...(status === 'failed' ? { reason: reason || 'Shipper báo giao hàng thất bại' } : {}),
     });
 
     await client.query(

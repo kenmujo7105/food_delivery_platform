@@ -15,15 +15,18 @@ async function connectRabbitMQ() {
       
       await channel.assertExchange(EXCHANGE_NAME, 'topic', { durable: true });
       await channel.assertQueue(QUEUE_NAME, { durable: true });
+
+      // Dọn các binding cũ/sai tên (nếu từng tồn tại trên RabbitMQ volume)
+      for (const staleKey of ['delivery.picking_up', 'delivery.delivering', 'delivery.delivered']) {
+        await channel.unbindQueue(QUEUE_NAME, EXCHANGE_NAME, staleKey).catch(() => {});
+      }
+
+      // Bind toàn bộ sự kiện domain từ Order, Payment và Delivery Service
+      await channel.bindQueue(QUEUE_NAME, EXCHANGE_NAME, 'order.*');
+      await channel.bindQueue(QUEUE_NAME, EXCHANGE_NAME, 'payment.*');
+      await channel.bindQueue(QUEUE_NAME, EXCHANGE_NAME, 'delivery.*');
       
-      // Bind to various events that require notifications
-      await channel.bindQueue(QUEUE_NAME, EXCHANGE_NAME, 'order.confirmed');
-      await channel.bindQueue(QUEUE_NAME, EXCHANGE_NAME, 'order.cancelled');
-      await channel.bindQueue(QUEUE_NAME, EXCHANGE_NAME, 'delivery.picking_up');
-      await channel.bindQueue(QUEUE_NAME, EXCHANGE_NAME, 'delivery.delivering');
-      await channel.bindQueue(QUEUE_NAME, EXCHANGE_NAME, 'delivery.delivered');
-      
-      console.log('Notification Service connected to RabbitMQ');
+      console.log('Notification Service connected to RabbitMQ (order.*, payment.*, delivery.*)');
       return channel;
     } catch (err) {
       console.error(`RabbitMQ connection failed (attempt ${i+1}):`, err.message);
