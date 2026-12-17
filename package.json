@@ -1,0 +1,16 @@
+{
+  "name": "food-delivery-platform-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Backend Unit, API Integration, Security & Distributed Saga Test Suite",
+  "scripts": {
+    "test:unit": "node --test tests/unit/*.test.js",
+    "test:integration": "node --test --test-concurrency=1 tests/integration/*.test.js",
+    "test:saga": "node --test --test-concurrency=1 tests/saga/saga-compensation-race.test.js tests/saga/saga-out-of-order-dlq.test.js",
+    "test:resilience": "node --test --test-concurrency=1 tests/saga/resilience-fault-injection.test.js",
+    "test:strict": "node --test --test-concurrency=1 tests/saga/strict-env.test.js",
+    "test:smoke": "node scripts/smoke-test.js",
+    "test": "npm run test:unit && npm run test:integration && npm run test:saga",
+    "test:all": "npm test && npm run test:resilience && npm run test:strict && npm run test:smoke"
+  }
+}
