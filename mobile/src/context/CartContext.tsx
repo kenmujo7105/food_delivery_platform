@@ -33,14 +33,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   const activeCustomerId = token && user && user.role === 'customer' ? user.id : null;
 
-  // Đồng bộ giỏ hàng theo tài khoản đăng nhập (chưa đăng nhập hoặc vai trò khác -> luôn trống)
+  // Đồng bộ giỏ hàng theo tài khoản đăng nhập (chưa đăng nhập hoặc vai trò khác -> provider trả về trống)
   useEffect(() => {
     let cancelled = false;
     hydratedUserIdRef.current = null;
 
     if (!activeCustomerId) {
-      setRestaurant(null);
-      setEntries([]);
       return;
     }
 

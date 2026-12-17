@@ -55,6 +55,10 @@ export interface User {
   roles?: UserRole[];
   roleProfiles?: RoleProfile[];
   availableRolesToAdd?: SelfServiceRole[];
+  avatarUrl?: string | null;
+  authProvider?: 'local' | 'google';
+  emailVerified?: boolean;
+  hasPassword?: boolean;
   isActive?: boolean;
   createdAt?: string;
 }
@@ -87,9 +91,34 @@ export type LoginResponse = (AuthResponse & { requiresRoleSelection?: false }) |
 
 export interface AuthPublicConfig {
   googleClientId: string | null;
+  googleAndroidClientId?: string | null;
+  googleIosClientId?: string | null;
   googleEnabled: boolean;
   mapProvider?: 'openstreetmap';
   otpEmailConfigured: boolean;
+}
+
+export interface GoogleAuthResponse {
+  needsRegistration: boolean;
+  isNewUser?: boolean;
+  requiresRoleSelection?: boolean;
+  roleSelectionToken?: string;
+  accountSummary?: RoleSelectionChallenge['accountSummary'];
+  roles?: UserRole[];
+  roleProfiles?: RoleProfile[];
+  availableRolesToAdd?: SelfServiceRole[];
+  requestedRole?: UserRole;
+  requestedRoleStatus?: 'can_activate' | 'conflict';
+  conflictReason?: string | null;
+  accessToken?: string;
+  user?: User;
+  addedRoles?: SelfServiceRole[];
+  registrationToken?: string;
+  googleProfile?: {
+    email: string;
+    fullName: string;
+    avatarUrl?: string | null;
+  };
 }
 
 export interface MapSearchResult {
@@ -113,6 +142,8 @@ export interface OtpSentResponse {
   devOtp?: string;
 }
 
+export type RestaurantStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
+
 export interface Restaurant {
   id: string;
   ownerId: string;
@@ -131,7 +162,7 @@ export interface Restaurant {
   minOrder?: number;
   estimatedDeliveryMinutes: number;
   isOpen: boolean;
-  status: 'pending' | 'approved' | 'rejected' | 'suspended';
+  status: RestaurantStatus;
 }
 
 export interface MenuItem {
@@ -157,6 +188,19 @@ export type OrderStatus =
 
 export type PaymentMethod = 'wallet' | 'cod';
 export type PaymentStatus = 'pending' | 'paid' | 'cod' | 'failed' | 'refund_pending' | 'refunded';
+export type PaymentRecordStatus = 'pending' | 'succeeded' | 'failed' | 'refunded' | 'cancelled';
+
+export interface PaymentRecord {
+  id: string;
+  orderId: string;
+  customerId: string;
+  amount: number;
+  method: PaymentMethod;
+  status: PaymentRecordStatus;
+  failureReason?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface OrderItem {
   menuItemId: string;
@@ -351,6 +395,7 @@ export interface HealthResponse {
   services: {
     name: string;
     status: string;
+    target?: string;
     error?: string;
   }[];
 }

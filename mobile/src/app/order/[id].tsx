@@ -12,6 +12,7 @@ import {
 import { useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import {
+  ACTOR_LABELS,
   COLORS,
   formatTime,
   formatVnd,
@@ -20,6 +21,7 @@ import {
 } from '@/constants/foodTheme';
 import { api } from '@/lib/api';
 import { formatDistance, formatEta } from '@/lib/geo';
+import { buildGoogleMapsPlaceUrl, openGoogleMapsUrl } from '@/lib/maps';
 import { useAuth } from '@/context/AuthContext';
 import { LiveTrackingWebView } from '@/components/LiveTrackingWebView';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -62,8 +64,26 @@ export default function OrderDetailScreen() {
   );
 
   useEffect(() => {
-    void fetchOrder();
-  }, [fetchOrder]);
+    if (!id) return;
+    let cancelled = false;
+    api
+      .getOrder(id)
+      .then((data) => {
+        if (!cancelled) setOrder(data);
+      })
+      .catch((err: any) => {
+        if (!cancelled) Alert.alert('Lỗi', err?.message || 'Không tải được chi tiết đơn hàng');
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
 
   // Auto-poll mỗi 2.5 giây khi Saga / đơn hàng chưa kết thúc hẳn
   useEffect(() => {
@@ -79,24 +99,29 @@ export default function OrderDetailScreen() {
     return () => clearInterval(timer);
   }, [order, fetchOrder]);
 
+  const orderId = order?.id ?? null;
+  const orderStatus = order?.status ?? null;
+  const orderCustomerId = order?.customerId ?? null;
+  const orderShipperId = order?.shipperId ?? null;
+
+  const canTrackOrder = Boolean(
+    orderId &&
+      user &&
+      (user.role === 'admin' ||
+        (user.role === 'customer' && orderCustomerId === user.id) ||
+        (user.role === 'shipper' && orderShipperId === user.id)) &&
+      orderStatus &&
+      ['confirmed', 'preparing', 'ready_for_pickup', 'delivering'].includes(orderStatus),
+  );
+
   // Theo dõi vị trí shipper mỗi 2s khi đơn đang giao
   useEffect(() => {
-    if (!order || !user) return;
-    const canTrack =
-      user.role === 'admin' ||
-      (user.role === 'customer' && order.customerId === user.id) ||
-      (user.role === 'shipper' && order.shipperId === user.id);
-    const activeStage = ['confirmed', 'preparing', 'ready_for_pickup', 'delivering'].includes(order.status);
-
-    if (!canTrack || !activeStage) {
-      setTracking(null);
-      return;
-    }
+    if (!orderId || !canTrackOrder) return;
 
     let cancelled = false;
     const pollTrack = async () => {
       try {
-        const data = await api.trackOrderDelivery(order.id);
+        const data = await api.trackOrderDelivery(orderId);
         if (!cancelled) setTracking(data);
       } catch {
         // Chưa có phiếu giao hàng hoặc lỗi mạng tạm thời -> bỏ qua
@@ -104,13 +129,15 @@ export default function OrderDetailScreen() {
     };
 
     void pollTrack();
-    const intervalMs = order.status === 'delivering' ? 2000 : 4000;
+    const intervalMs = orderStatus === 'delivering' ? 2000 : 4000;
     const timer = setInterval(() => void pollTrack(), intervalMs);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [order?.id, order?.status, order?.customerId, order?.shipperId, user]);
+  }, [orderId, orderStatus, canTrackOrder]);
+
+  const activeTracking = canTrackOrder ? tracking : null;
 
   const handleCancel = () => {
     if (!order) return;
@@ -203,17 +230,28 @@ export default function OrderDetailScreen() {
         {!!order.cancelReason && (
           <View style={styles.cancelBanner}>
             <Text style={styles.cancelBannerText}>Lý do huỷ: {order.cancelReason}</Text>
+            {order.payment.status === 'refund_pending' && (
+              <Text style={styles.refundPendingText}>
+                Đang thực thi bước bù trừ Saga: Payment Service đang hoàn tiền vào ví...
+              </Text>
+            )}
+            {order.payment.status === 'refunded' && (
+              <Text style={styles.refundDoneText}>
+                ✓ Hoàn tất giao dịch bù trừ: Tiền đã được hoàn lại vào ví của bạn.
+              </Text>
+            )}
           </View>
         )}
       </View>
 
-      {tracking && (tracking.status === 'picking_up' || tracking.status === 'delivering') && (
+      {activeTracking &&
+        (activeTracking.status === 'picking_up' || activeTracking.status === 'delivering') && (
         <View style={[styles.section, styles.trackingCard]}>
           <View style={styles.rowBetween}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
               <Ionicons name="navigate" size={17} color={COLORS.primary} />
               <Text style={styles.sectionTitle} numberOfLines={1}>
-                {tracking.status === 'delivering'
+                {activeTracking.status === 'delivering'
                   ? 'Theo dõi shipper trực tiếp'
                   : 'Shipper đang tới quán lấy món'}
               </Text>
@@ -221,50 +259,50 @@ export default function OrderDetailScreen() {
             <View style={styles.liveTag}>
               <View style={styles.liveDot} />
               <Text style={styles.liveText}>
-                {tracking.status === 'delivering' ? 'Live 2s' : 'Đang lấy'}
+                {activeTracking.status === 'delivering' ? 'Live 2s' : 'Đang lấy'}
               </Text>
             </View>
           </View>
 
-          {tracking.status === 'delivering' &&
-            tracking.distanceToCustomerMeters != null &&
-            tracking.distanceToCustomerMeters <= 300 && (
+          {activeTracking.status === 'delivering' &&
+            activeTracking.distanceToCustomerMeters != null &&
+            activeTracking.distanceToCustomerMeters <= 300 && (
               <View style={styles.nearbyBanner}>
                 <Text style={styles.nearbyText}>
                   🛵{' '}
-                  {tracking.withinGeofence
+                  {activeTracking.withinGeofence
                     ? 'Shipper đã tới điểm giao hàng! Vui lòng chuẩn bị nhận món.'
-                    : `Shipper sắp tới nơi (còn ${formatDistance(tracking.distanceToCustomerMeters)})!`}
+                    : `Shipper sắp tới nơi (còn ${formatDistance(activeTracking.distanceToCustomerMeters)})!`}
                 </Text>
               </View>
             )}
 
-          {tracking.status === 'delivering' && (
+          {activeTracking.status === 'delivering' && (
             <View style={styles.metricsRow}>
               <View style={styles.metricBox}>
                 <Text style={styles.metricLabel}>Dự kiến tới</Text>
-                <Text style={styles.metricVal}>{formatEta(tracking.etaSeconds)}</Text>
+                <Text style={styles.metricVal}>{formatEta(activeTracking.etaSeconds)}</Text>
               </View>
               <View style={styles.metricBox}>
                 <Text style={styles.metricLabel}>Còn lại</Text>
-                <Text style={styles.metricVal}>{formatDistance(tracking.remainingMeters)}</Text>
+                <Text style={styles.metricVal}>{formatDistance(activeTracking.remainingMeters)}</Text>
               </View>
               <View style={styles.metricBox}>
                 <Text style={styles.metricLabel}>Tiến độ</Text>
                 <Text style={[styles.metricVal, { color: COLORS.primary }]}>
-                  {Math.round(Math.max(0, Math.min(1, tracking.progress || 0)) * 100)}%
+                  {Math.round(Math.max(0, Math.min(1, activeTracking.progress || 0)) * 100)}%
                 </Text>
               </View>
             </View>
           )}
 
           <LiveTrackingWebView
-            restaurant={tracking.restaurant}
-            customer={tracking.customer}
-            shipper={tracking.status === 'delivering' ? tracking.shipper : null}
-            route={tracking.route?.coordinates || null}
-            geofenceMeters={tracking.geofenceMeters}
-            showGeofenceCircle={tracking.status === 'delivering'}
+            restaurant={activeTracking.restaurant}
+            customer={activeTracking.customer}
+            shipper={activeTracking.status === 'delivering' ? activeTracking.shipper : null}
+            route={activeTracking.route?.coordinates || null}
+            geofenceMeters={activeTracking.geofenceMeters}
+            showGeofenceCircle={activeTracking.status === 'delivering'}
             height={240}
             animationDurationMs={1600}
           />
@@ -275,8 +313,9 @@ export default function OrderDetailScreen() {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Tiến trình đơn hàng</Text>
           {TIMELINE_STEPS.map((s, idx) => {
+            const isFinalDone = order.status === 'delivered' && idx === currentStep;
             const done = currentStep >= idx;
-            const active = currentStep === idx;
+            const active = currentStep === idx && !isFinalDone;
             return (
               <View key={s.status} style={styles.stepRow}>
                 <View style={styles.stepLeft}>
@@ -298,6 +337,7 @@ export default function OrderDetailScreen() {
                     styles.stepTitle,
                     done && { color: COLORS.text, fontWeight: '700' },
                     active && { color: COLORS.primary, fontWeight: '900' },
+                    isFinalDone && { color: COLORS.success, fontWeight: '900' },
                   ]}
                 >
                   {s.title}
@@ -334,7 +374,22 @@ export default function OrderDetailScreen() {
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Giao tới</Text>
+        <View style={styles.rowBetween}>
+          <Text style={styles.sectionTitle}>Giao tới</Text>
+          <Pressable
+            onPress={() =>
+              void openGoogleMapsUrl(
+                buildGoogleMapsPlaceUrl({
+                  lat: order.deliveryLat,
+                  lng: order.deliveryLng,
+                  address: order.deliveryAddress,
+                }),
+              )
+            }
+          >
+            <Text style={styles.mapLink}>Xem trên Google Maps</Text>
+          </Pressable>
+        </View>
         <Text style={styles.infoText}>{order.deliveryAddress}</Text>
         <Text style={styles.muted}>SĐT: {order.phone}</Text>
         {!!order.note && <Text style={styles.muted}>Ghi chú: {order.note}</Text>}
@@ -349,7 +404,7 @@ export default function OrderDetailScreen() {
                 {h.note || ORDER_STATUS_META[h.status]?.label || h.status}
               </Text>
               <Text style={styles.historyMeta}>
-                {h.actor} · {formatTime(h.at)}
+                {ACTOR_LABELS[h.actor] || h.actor} · {formatTime(h.at)}
               </Text>
             </View>
           ))}
@@ -391,8 +446,11 @@ const styles = StyleSheet.create({
   liveText: { fontSize: 11, fontWeight: '700', color: COLORS.success },
   restName: { fontSize: 18, fontWeight: '900', color: COLORS.text, marginTop: 4 },
   orderId: { fontSize: 12, color: COLORS.textMuted, fontWeight: '600' },
-  cancelBanner: { backgroundColor: COLORS.dangerSoft, padding: 10, borderRadius: 10, marginTop: 6 },
+  cancelBanner: { backgroundColor: COLORS.dangerSoft, padding: 10, borderRadius: 10, marginTop: 6, gap: 4 },
   cancelBannerText: { color: COLORS.danger, fontSize: 13, fontWeight: '700' },
+  refundPendingText: { color: '#C2410C', fontSize: 12, fontWeight: '700' },
+  refundDoneText: { color: COLORS.success, fontSize: 12, fontWeight: '700' },
+  mapLink: { fontSize: 12, fontWeight: '700', color: COLORS.primary },
   section: {
     backgroundColor: COLORS.card,
     borderRadius: 16,

@@ -11,10 +11,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { GoogleAuthButton } from '@/components/GoogleAuthButton';
 import { MapAddressPickerModal } from '@/components/MapAddressPickerModal';
+import { PasswordInput } from '@/components/PasswordInput';
 import { getHomeRouteForRole } from '@/components/SharedProfileScreen';
 import { COLORS, ROLE_LABELS } from '@/constants/foodTheme';
 import { useAuth } from '@/context/AuthContext';
@@ -41,12 +43,31 @@ function getSelectionConflict(selected: SelfServiceRole[], candidate: SelfServic
 }
 
 export default function RegisterScreen() {
-  const { register, addRoleToExistingAccount } = useAuth();
+  const { register, addRoleToExistingAccount, googleAuth, googleComplete } = useAuth();
   const router = useRouter();
+  const params = useLocalSearchParams<{
+    googleToken?: string;
+    googleEmail?: string;
+    googleName?: string;
+  }>();
+
+  const [googlePending, setGooglePending] = useState<{
+    registrationToken: string;
+    email: string;
+    fullName: string;
+  } | null>(() =>
+    params.googleToken && params.googleEmail
+      ? {
+          registrationToken: String(params.googleToken),
+          email: String(params.googleEmail),
+          fullName: String(params.googleName || ''),
+        }
+      : null,
+  );
 
   const [step, setStep] = useState<'form' | 'otp'>('form');
-  const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
+  const [fullName, setFullName] = useState(params.googleName ? String(params.googleName) : '');
+  const [email, setEmail] = useState(params.googleEmail ? String(params.googleEmail) : '');
   const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
   const [selectedRoles, setSelectedRoles] = useState<SelfServiceRole[]>(['customer']);
@@ -59,14 +80,16 @@ export default function RegisterScreen() {
   const [devOtp, setDevOtp] = useState<string | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
 
+  const isCoolingDown = resendCooldown > 0;
   useEffect(() => {
-    if (resendCooldown <= 0) return;
+    if (!isCoolingDown) return;
     const t = setInterval(() => {
       setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
     return () => clearInterval(t);
-  }, [resendCooldown > 0]);
+  }, [isCoolingDown]);
 
   const phoneCheck = phone.trim() ? validateRealVnPhone(phone) : null;
   const primaryRole = selectedRoles[0] || 'customer';
@@ -86,6 +109,71 @@ export default function RegisterScreen() {
       return;
     }
     setSelectedRoles((prev) => [...prev, target]);
+  };
+
+  const handleGoogleRegister = async (credential: string) => {
+    setGoogleBusy(true);
+    try {
+      const res = await googleAuth(credential, {
+        intent: 'register',
+        roles: selectedRoles,
+        selectRolePrompt: true,
+      });
+      if (res.needsRegistration && res.registrationToken && res.googleProfile) {
+        setGooglePending({
+          registrationToken: res.registrationToken,
+          email: res.googleProfile.email,
+          fullName: res.googleProfile.fullName,
+        });
+        setEmail(res.googleProfile.email);
+        if (!fullName.trim()) setFullName(res.googleProfile.fullName);
+        Alert.alert('Hoàn tất đăng ký Google', 'Vui lòng nhập số điện thoại thực và chọn địa chỉ trên bản đồ.');
+        return;
+      }
+      if (res.user) {
+        router.replace(getHomeRouteForRole(res.user.role));
+      } else if (res.requiresRoleSelection) {
+        Alert.alert('Tài khoản đã tồn tại', 'Email Google này đã có tài khoản. Vui lòng đăng nhập để chọn vai trò.', [
+          { text: 'Về Đăng nhập', onPress: () => router.replace('/(auth)/login') },
+        ]);
+      }
+    } catch (err: any) {
+      Alert.alert('Đăng ký Google thất bại', err?.message || 'Vui lòng thử lại');
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
+  const handleCompleteGoogle = async () => {
+    if (!googlePending) return;
+    if (fullName.trim().length < 2) {
+      Alert.alert('Thiếu thông tin', 'Họ tên tối thiểu 2 ký tự.');
+      return;
+    }
+    const pCheck = validateRealVnPhone(phone);
+    if (!pCheck.valid) {
+      Alert.alert('Số điện thoại chưa hợp lệ', pCheck.message);
+      return;
+    }
+    if (!mapAddress) {
+      Alert.alert('Bắt buộc chọn địa chỉ', 'Vui lòng chọn ít nhất 1 địa chỉ trên bản đồ để hoàn tất.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const user = await googleComplete({
+        registrationToken: googlePending.registrationToken,
+        fullName: fullName.trim(),
+        phone: pCheck.normalized,
+        address: mapAddress,
+        roles: selectedRoles,
+      });
+      router.replace(getHomeRouteForRole(user.role));
+    } catch (err: any) {
+      Alert.alert('Hoàn tất Google thất bại', err?.message || 'Vui lòng thử lại');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleSendOtp = async () => {
@@ -197,7 +285,24 @@ export default function RegisterScreen() {
 
           {step === 'form' ? (
             <>
-              <Text style={styles.title}>Tạo tài khoản mới</Text>
+              <Text style={styles.title}>
+                {googlePending ? 'Hoàn tất đăng ký Google' : 'Tạo tài khoản mới'}
+              </Text>
+
+              {googlePending && (
+                <View style={styles.googleBanner}>
+                  <Ionicons name="logo-google" size={18} color="#EA4335" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.googleBannerTitle}>{googlePending.email}</Text>
+                    <Text style={styles.googleBannerSub}>
+                      Email đã xác minh bởi Google. Chọn vai trò, SĐT thực và địa chỉ để hoàn tất.
+                    </Text>
+                  </View>
+                  <Pressable onPress={() => setGooglePending(null)}>
+                    <Ionicons name="close" size={18} color={COLORS.textMuted} />
+                  </Pressable>
+                </View>
+              )}
 
               <View style={styles.card}>
                 <Text style={styles.label}>Chọn vai trò ({selectedRoles.length}/2 tối đa)</Text>
@@ -238,16 +343,20 @@ export default function RegisterScreen() {
                   placeholderTextColor={COLORS.textLight}
                 />
 
-                <Text style={styles.label}>Email *</Text>
-                <TextInput
-                  style={styles.input}
-                  value={email}
-                  onChangeText={setEmail}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  placeholder="ban@email.com"
-                  placeholderTextColor={COLORS.textLight}
-                />
+                {!googlePending && (
+                  <>
+                    <Text style={styles.label}>Email *</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={email}
+                      onChangeText={setEmail}
+                      keyboardType="email-address"
+                      autoCapitalize="none"
+                      placeholder="ban@email.com"
+                      placeholderTextColor={COLORS.textLight}
+                    />
+                  </>
+                )}
 
                 <Text style={styles.label}>Số điện thoại thực *</Text>
                 <TextInput
@@ -272,15 +381,16 @@ export default function RegisterScreen() {
                   </Text>
                 )}
 
-                <Text style={styles.label}>Mật khẩu (tối thiểu 6 ký tự) *</Text>
-                <TextInput
-                  style={styles.input}
-                  value={password}
-                  onChangeText={setPassword}
-                  secureTextEntry
-                  placeholder="••••••"
-                  placeholderTextColor={COLORS.textLight}
-                />
+                {!googlePending && (
+                  <>
+                    <Text style={styles.label}>Mật khẩu (tối thiểu 6 ký tự) *</Text>
+                    <PasswordInput
+                      value={password}
+                      onChangeText={setPassword}
+                      placeholder="••••••"
+                    />
+                  </>
+                )}
 
                 <Text style={styles.label}>Địa chỉ mặc định trên bản đồ *</Text>
                 <Pressable style={styles.mapPickerBtn} onPress={() => setMapModalVisible(true)}>
@@ -310,16 +420,34 @@ export default function RegisterScreen() {
                 </Pressable>
 
                 <Pressable
-                  style={[styles.primaryBtn, submitting && { opacity: 0.7 }]}
-                  onPress={handleSendOtp}
-                  disabled={submitting}
+                  style={[styles.primaryBtn, (submitting || googleBusy) && { opacity: 0.7 }]}
+                  onPress={googlePending ? handleCompleteGoogle : handleSendOtp}
+                  disabled={submitting || googleBusy}
                 >
                   {submitting ? (
                     <ActivityIndicator color="#fff" />
                   ) : (
-                    <Text style={styles.primaryBtnText}>Tiếp tục & Gửi mã OTP</Text>
+                    <Text style={styles.primaryBtnText}>
+                      {googlePending ? 'Hoàn tất đăng ký Google' : 'Tiếp tục & Gửi mã OTP'}
+                    </Text>
                   )}
                 </Pressable>
+
+                {!googlePending && (
+                  <>
+                    <View style={styles.dividerRow}>
+                      <View style={styles.dividerLine} />
+                      <Text style={styles.dividerText}>HOẶC</Text>
+                      <View style={styles.dividerLine} />
+                    </View>
+                    <GoogleAuthButton
+                      mode="register"
+                      disabled={submitting || googleBusy}
+                      loading={googleBusy}
+                      onCredential={handleGoogleRegister}
+                    />
+                  </>
+                )}
               </View>
             </>
           ) : (
@@ -481,4 +609,19 @@ const styles = StyleSheet.create({
   },
   resendBtn: { alignItems: 'center', paddingVertical: 8 },
   resendText: { fontSize: 13, fontWeight: '700', color: COLORS.primary },
+  dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 4 },
+  dividerLine: { flex: 1, height: 1, backgroundColor: COLORS.border },
+  dividerText: { fontSize: 11, fontWeight: '700', color: COLORS.textLight },
+  googleBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: COLORS.infoSoft,
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  googleBannerTitle: { fontSize: 13, fontWeight: '800', color: COLORS.text },
+  googleBannerSub: { fontSize: 11, color: COLORS.textMuted, marginTop: 2 },
 });

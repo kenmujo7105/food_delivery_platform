@@ -3,10 +3,13 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Modal,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
@@ -17,13 +20,15 @@ import {
   DELIVERY_STATUS_META,
   formatTime,
   formatVnd,
+  ORDER_STATUS_META,
 } from '@/constants/foodTheme';
+import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
 import { computeBearing, formatDistance, formatEta, resampleRoute } from '@/lib/geo';
 import { buildGoogleMapsDirectionsUrl, buildGoogleMapsPlaceUrl, openGoogleMapsUrl } from '@/lib/maps';
 import { LiveTrackingWebView } from '@/components/LiveTrackingWebView';
 import { StatusBadge } from '@/components/StatusBadge';
-import type { Delivery, DeliveryStatus, DeliveryTrackingConfig } from '@/types/api';
+import type { Delivery, DeliveryStatus, DeliveryTrackingConfig, Order } from '@/types/api';
 
 const ORDER_STAGE_HINT: Record<string, { text: string; ready: boolean }> = {
   confirmed: { text: 'Quán mới xác nhận (chưa xong món)', ready: false },
@@ -66,11 +71,22 @@ const INITIAL_SIM: SimState = {
 };
 
 export default function ShipperDeliveriesScreen() {
+  const { user } = useAuth();
+  const [tab, setTab] = useState<'pool' | 'mine'>('pool');
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [trackingConfig, setTrackingConfig] = useState<DeliveryTrackingConfig | null>(null);
+
+  // Inspect order items modal
+  const [inspectOrder, setInspectOrder] = useState<Order | null>(null);
+  const [inspectLoading, setInspectLoading] = useState(false);
+  const [inspectOpen, setInspectOpen] = useState(false);
+
+  // Fail delivery reason modal
+  const [failingDelivery, setFailingDelivery] = useState<Delivery | null>(null);
+  const [failReason, setFailReason] = useState('');
 
   // Route simulator state (chỉ dùng khi DEMO_MODE=true)
   const [sim, setSim] = useState<SimState>(INITIAL_SIM);
@@ -83,6 +99,7 @@ export default function ShipperDeliveriesScreen() {
 
   // Real GPS tracker state
   const [gpsDeliveryId, setGpsDeliveryId] = useState<number | null>(null);
+  const gpsDeliveryIdRef = useRef<number | null>(null);
   const [gpsPos, setGpsPos] = useState<{
     lat: number;
     lng: number;
@@ -116,6 +133,7 @@ export default function ShipperDeliveriesScreen() {
       gpsSubRef.current.remove();
       gpsSubRef.current = null;
     }
+    gpsDeliveryIdRef.current = null;
     setGpsDeliveryId(null);
     setGpsPos(null);
   }, []);
@@ -130,18 +148,29 @@ export default function ShipperDeliveriesScreen() {
     };
   }, [clearSimTimer]);
 
-  const loadDeliveries = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const list = await api.listDeliveries();
-      setDeliveries(list);
-    } catch (err: any) {
-      if (!silent) Alert.alert('Lỗi', err?.message || 'Không thể tải danh sách giao hàng');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+  const loadDeliveries = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      try {
+        const list = await api.listDeliveries();
+        setDeliveries(list);
+        if (simDeliveryIdRef.current) {
+          const d = list.find((item) => item.id === simDeliveryIdRef.current);
+          if (d && d.status !== 'delivering') stopSimulator();
+        }
+        if (gpsDeliveryIdRef.current) {
+          const d = list.find((item) => item.id === gpsDeliveryIdRef.current);
+          if (d && d.status !== 'delivering') stopGps();
+        }
+      } catch (err: any) {
+        if (!silent) Alert.alert('Lỗi', err?.message || 'Không thể tải danh sách giao hàng');
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [stopSimulator, stopGps],
+  );
 
   useEffect(() => {
     api
@@ -171,17 +200,7 @@ export default function ShipperDeliveriesScreen() {
     }
   }, [deliveries, routesByDelivery]);
 
-  // Tự dừng giả lập / GPS nếu đơn không còn ở trạng thái delivering
-  useEffect(() => {
-    if (simDeliveryIdRef.current) {
-      const d = deliveries.find((item) => item.id === simDeliveryIdRef.current);
-      if (d && d.status !== 'delivering') stopSimulator();
-    }
-    if (gpsDeliveryId) {
-      const d = deliveries.find((item) => item.id === gpsDeliveryId);
-      if (d && d.status !== 'delivering') stopGps();
-    }
-  }, [deliveries, gpsDeliveryId, stopSimulator, stopGps]);
+  // Đã tự dừng giả lập / GPS trong loadDeliveries khi trạng thái đơn không còn delivering
 
   useFocusEffect(
     useCallback(() => {
@@ -345,6 +364,7 @@ export default function ShipperDeliveriesScreen() {
         return;
       }
 
+      gpsDeliveryIdRef.current = deliveryId;
       setGpsDeliveryId(deliveryId);
       gpsLastSentRef.current = 0;
 
@@ -390,13 +410,33 @@ export default function ShipperDeliveriesScreen() {
     }
   };
 
-  const updateStatus = async (id: number, status: DeliveryStatus) => {
+  const openInspectOrder = async (orderId: string) => {
+    setInspectOpen(true);
+    setInspectOrder(null);
+    setInspectLoading(true);
+    try {
+      const ord = await api.getOrder(orderId);
+      setInspectOrder(ord);
+    } catch (err: any) {
+      Alert.alert('Lỗi', err?.message || 'Không thể tải chi tiết món ăn');
+      setInspectOpen(false);
+    } finally {
+      setInspectLoading(false);
+    }
+  };
+
+  const updateStatus = async (id: number, status: DeliveryStatus, reason?: string) => {
     setBusyId(id);
     try {
-      await api.updateDeliveryStatus(id, status);
+      await api.updateDeliveryStatus(id, status, reason);
       if (status === 'delivered' || status === 'failed') {
         if (simDeliveryIdRef.current === id) stopSimulator();
         if (gpsDeliveryId === id) stopGps();
+      }
+      if (status === 'picking_up') setTab('mine');
+      if (status === 'failed') {
+        setFailingDelivery(null);
+        setFailReason('');
       }
       await loadDeliveries(true);
     } catch (err: any) {
@@ -405,6 +445,12 @@ export default function ShipperDeliveriesScreen() {
       setBusyId(null);
     }
   };
+
+  const poolDeliveries = deliveries.filter((d) => d.status === 'pending' && !d.shipper_id);
+  const myDeliveries = deliveries.filter(
+    (d) => d.shipper_id === user?.id || (Boolean(d.shipper_id) && user?.role === 'admin'),
+  );
+  const visibleDeliveries = tab === 'pool' ? poolDeliveries : myDeliveries;
 
   if (loading && deliveries.length === 0) {
     return (
@@ -415,11 +461,31 @@ export default function ShipperDeliveriesScreen() {
   }
 
   return (
-    <FlatList
-      style={styles.container}
-      contentContainerStyle={styles.content}
-      data={deliveries}
-      keyExtractor={(d) => String(d.id)}
+    <View style={styles.container}>
+      <View style={styles.tabs}>
+        <Pressable
+          style={[styles.tabBtn, tab === 'pool' && styles.tabBtnActive]}
+          onPress={() => setTab('pool')}
+        >
+          <Text style={[styles.tabText, tab === 'pool' && styles.tabTextActive]}>
+            Đơn mới chờ nhận ({poolDeliveries.length})
+          </Text>
+        </Pressable>
+        <Pressable
+          style={[styles.tabBtn, tab === 'mine' && styles.tabBtnMineActive]}
+          onPress={() => setTab('mine')}
+        >
+          <Text style={[styles.tabText, tab === 'mine' && styles.tabTextActive]}>
+            Đơn của tôi ({myDeliveries.length})
+          </Text>
+        </Pressable>
+      </View>
+
+      <FlatList
+        style={styles.container}
+        contentContainerStyle={styles.content}
+        data={visibleDeliveries}
+        keyExtractor={(d) => String(d.id)}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -739,12 +805,25 @@ export default function ShipperDeliveriesScreen() {
               </Pressable>
             )}
 
+            {Boolean(item.shipper_id) && (
+              <Pressable
+                style={styles.inspectBtn}
+                onPress={() => void openInspectOrder(item.order_id)}
+              >
+                <Ionicons name="eye-outline" size={14} color={COLORS.text} />
+                <Text style={styles.inspectBtnText}>Xem món trong đơn</Text>
+              </Pressable>
+            )}
+
             {item.status === 'delivering' && (
               <View style={styles.actionsRow}>
                 <Pressable
                   style={[styles.btn, styles.btnDanger]}
                   disabled={busy}
-                  onPress={() => updateStatus(item.id, 'failed')}
+                  onPress={() => {
+                    setFailReason('');
+                    setFailingDelivery(item);
+                  }}
                 >
                   <Text style={styles.btnDangerText}>Thất bại</Text>
                 </Pressable>
@@ -773,13 +852,121 @@ export default function ShipperDeliveriesScreen() {
       ListEmptyComponent={
         <View style={styles.center}>
           <Text style={{ fontSize: 40 }}>🛵</Text>
-          <Text style={styles.emptyTitle}>Chưa có chuyến giao hàng nào</Text>
+          <Text style={styles.emptyTitle}>
+            {tab === 'pool' ? 'Hiện chưa có đơn mới chờ nhận' : 'Bạn chưa nhận chuyến giao nào'}
+          </Text>
           <Text style={styles.emptySub}>
-            Khi Chủ quán xác nhận đơn hàng, chuyến giao sẽ tự động xuất hiện ở đây qua RabbitMQ Saga.
+            {tab === 'pool'
+              ? 'Khi Chủ quán xác nhận đơn (confirmed), chuyến giao sẽ tự động xuất hiện tại đây qua RabbitMQ Saga.'
+              : 'Chuyển sang tab "Đơn mới chờ nhận" để nhận chuyến giao đầu tiên.'}
           </Text>
         </View>
       }
-    />
+      />
+
+      {/* Modal xem chi tiết món ăn trong đơn */}
+      <Modal
+        visible={inspectOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setInspectOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.modalTitle}>Chi tiết món trong đơn</Text>
+              <Pressable onPress={() => setInspectOpen(false)}>
+                <Ionicons name="close" size={20} color={COLORS.textMuted} />
+              </Pressable>
+            </View>
+            {inspectLoading ? (
+              <ActivityIndicator color={COLORS.primary} style={{ marginVertical: 20 }} />
+            ) : inspectOrder ? (
+              <ScrollView style={{ maxHeight: 320 }} contentContainerStyle={{ gap: 8 }}>
+                <View style={styles.rowBetween}>
+                  <Text style={{ fontWeight: '800', color: COLORS.text, flex: 1 }}>
+                    {inspectOrder.restaurant.name}
+                  </Text>
+                  <StatusBadge
+                    label={ORDER_STATUS_META[inspectOrder.status]?.label || inspectOrder.status}
+                    color={ORDER_STATUS_META[inspectOrder.status]?.color || COLORS.text}
+                    bg={ORDER_STATUS_META[inspectOrder.status]?.bg || COLORS.bg}
+                  />
+                </View>
+                {(inspectOrder.items || []).map((it, idx) => (
+                  <View key={`${it.menuItemId}-${idx}`} style={styles.inspectRow}>
+                    <Text style={{ flex: 1, fontSize: 13, color: COLORS.text }}>
+                      <Text style={{ fontWeight: '900', color: COLORS.primary }}>{it.quantity}x </Text>
+                      {it.name}
+                    </Text>
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text }}>
+                      {formatVnd(it.subtotal)}
+                    </Text>
+                  </View>
+                ))}
+                {!!inspectOrder.note && (
+                  <Text style={styles.inspectNote}>Ghi chú: {inspectOrder.note}</Text>
+                )}
+                <View style={[styles.rowBetween, { paddingTop: 8, borderTopWidth: 1, borderTopColor: COLORS.border }]}>
+                  <Text style={{ fontWeight: '800', color: COLORS.text }}>
+                    Tổng ({inspectOrder.payment.method.toUpperCase()})
+                  </Text>
+                  <Text style={{ fontWeight: '900', color: COLORS.primary, fontSize: 15 }}>
+                    {formatVnd(inspectOrder.total)}
+                  </Text>
+                </View>
+              </ScrollView>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modal báo giao hàng thất bại kèm lý do */}
+      <Modal
+        visible={Boolean(failingDelivery)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setFailingDelivery(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Báo giao hàng thất bại</Text>
+            <Text style={{ fontSize: 12, color: COLORS.textMuted, lineHeight: 18 }}>
+              Order Service sẽ tự huỷ đơn và Payment Service hoàn tiền vào ví nếu khách đã thanh toán bằng Ví.
+            </Text>
+            <TextInput
+              style={styles.modalInput}
+              value={failReason}
+              onChangeText={setFailReason}
+              placeholder="Lý do (vd: Không liên lạc được khách, sai địa chỉ...)"
+              placeholderTextColor={COLORS.textLight}
+            />
+            <View style={styles.actionsRow}>
+              <Pressable
+                style={[styles.btn, { backgroundColor: COLORS.bg }]}
+                onPress={() => setFailingDelivery(null)}
+              >
+                <Text style={{ color: COLORS.textMuted, fontWeight: '700' }}>Đóng</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.btn, { backgroundColor: COLORS.danger }]}
+                disabled={busyId !== null}
+                onPress={() =>
+                  failingDelivery &&
+                  void updateStatus(
+                    failingDelivery.id,
+                    'failed',
+                    failReason.trim() || 'Shipper báo giao hàng thất bại',
+                  )
+                }
+              >
+                <Text style={styles.btnText}>Xác nhận thất bại</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </View>
   );
 }
 
@@ -931,4 +1118,67 @@ const styles = StyleSheet.create({
   },
   speedChipText: { fontSize: 11, fontWeight: '800', color: COLORS.textMuted },
   speedChipTextActive: { color: '#fff' },
+  tabs: {
+    flexDirection: 'row',
+    gap: 8,
+    padding: 12,
+    backgroundColor: COLORS.card,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 10,
+    backgroundColor: COLORS.bg,
+    alignItems: 'center',
+  },
+  tabBtnActive: { backgroundColor: COLORS.primary },
+  tabBtnMineActive: { backgroundColor: COLORS.secondary },
+  tabText: { fontSize: 12, fontWeight: '800', color: COLORS.textMuted },
+  tabTextActive: { color: '#fff' },
+  inspectBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.bg,
+  },
+  inspectBtnText: { fontSize: 12, fontWeight: '700', color: COLORS.text },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: { backgroundColor: COLORS.card, borderRadius: 20, padding: 18, gap: 12 },
+  modalTitle: { fontSize: 16, fontWeight: '900', color: COLORS.text },
+  modalInput: {
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 14,
+    color: COLORS.text,
+    backgroundColor: COLORS.bg,
+  },
+  inspectRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.bg,
+  },
+  inspectNote: {
+    fontSize: 12,
+    color: '#92400E',
+    backgroundColor: COLORS.warningSoft,
+    padding: 8,
+    borderRadius: 8,
+  },
 });

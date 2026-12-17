@@ -26,6 +26,7 @@ export default function RootLayout() {
             <Stack.Screen name="(customer)" options={{ headerShown: false }} />
             <Stack.Screen name="(owner)" options={{ headerShown: false }} />
             <Stack.Screen name="(shipper)" options={{ headerShown: false }} />
+            <Stack.Screen name="(admin)" options={{ headerShown: false }} />
             <Stack.Screen name="restaurant/[id]" options={{ title: 'Thực đơn nhà hàng' }} />
             <Stack.Screen name="checkout" options={{ title: 'Xác nhận đặt hàng' }} />
             <Stack.Screen name="order/[id]" options={{ title: 'Theo dõi đơn hàng' }} />

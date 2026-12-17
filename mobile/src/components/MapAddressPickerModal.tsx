@@ -119,8 +119,15 @@ function buildLeafletHtml(initialLat: number, initialLng: number, hasInitialPin:
 </html>`;
 }
 
-export function MapAddressPickerModal({
-  visible,
+export function MapAddressPickerModal(props: MapAddressPickerModalProps) {
+  return (
+    <Modal visible={props.visible} animationType="slide" onRequestClose={props.onClose}>
+      {props.visible && <MapAddressPickerContent {...props} />}
+    </Modal>
+  );
+}
+
+function MapAddressPickerContent({
   initialValue,
   title = 'Chọn vị trí trên bản đồ',
   showLabel = true,
@@ -130,7 +137,7 @@ export function MapAddressPickerModal({
   onConfirm,
 }: MapAddressPickerModalProps) {
   const webViewRef = useRef<any>(null);
-  const suppressSearchRef = useRef(false);
+  const suppressSearchRef = useRef(Boolean(initialValue?.formattedAddress));
 
   const [searchText, setSearchText] = useState(initialValue?.formattedAddress || '');
   const [suggestions, setSuggestions] = useState<MapSearchResult[]>([]);
@@ -156,35 +163,14 @@ export function MapAddressPickerModal({
       : null,
   );
 
-  useEffect(() => {
-    if (!visible) return;
-    suppressSearchRef.current = true;
-    setSearchText(initialValue?.formattedAddress || '');
-    setSuggestions([]);
-    setLabel(initialValue?.label || defaultLabel);
-    setDetail(initialValue?.detail || '');
-    setPicked(
-      initialValue
-        ? {
-            formattedAddress: initialValue.formattedAddress,
-            latitude: initialValue.latitude,
-            longitude: initialValue.longitude,
-            placeId: initialValue.placeId || null,
-          }
-        : null,
-    );
-  }, [visible, initialValue, defaultLabel]);
-
   // Debounce tìm kiếm địa chỉ tiếng Việt qua backend proxy OpenStreetMap
   useEffect(() => {
-    if (!visible) return;
     if (suppressSearchRef.current) {
       suppressSearchRef.current = false;
       return;
     }
     const q = searchText.trim();
     if (q.length < 2) {
-      setSuggestions([]);
       return;
     }
     let cancelled = false;
@@ -204,13 +190,15 @@ export function MapAddressPickerModal({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [searchText, visible]);
+  }, [searchText]);
+
+  const initialLat = initialValue?.latitude ?? DEFAULT_LAT;
+  const initialLng = initialValue?.longitude ?? DEFAULT_LNG;
+  const hasInitial = Boolean(initialValue);
 
   const mapHtml = useMemo(() => {
-    const lat = initialValue?.latitude ?? DEFAULT_LAT;
-    const lng = initialValue?.longitude ?? DEFAULT_LNG;
-    return buildLeafletHtml(lat, lng, Boolean(initialValue));
-  }, [initialValue?.latitude, initialValue?.longitude]);
+    return buildLeafletHtml(initialLat, initialLng, hasInitial);
+  }, [initialLat, initialLng, hasInitial]);
 
   const reverseGeocode = async (lat: number, lng: number) => {
     setResolving(true);
@@ -300,7 +288,6 @@ export function MapAddressPickerModal({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <SafeAreaView style={styles.safe}>
         {/* Header */}
         <View style={styles.header}>
@@ -329,7 +316,10 @@ export function MapAddressPickerModal({
             <TextInput
               style={styles.searchInput}
               value={searchText}
-              onChangeText={setSearchText}
+              onChangeText={(text) => {
+                setSearchText(text);
+                if (text.trim().length < 2) setSuggestions([]);
+              }}
               placeholder="Tìm địa chỉ (VD: 268 Lý Thường Kiệt, Q.10)..."
               placeholderTextColor={COLORS.textLight}
               returnKeyType="search"
@@ -456,7 +446,6 @@ export function MapAddressPickerModal({
           </Pressable>
         </View>
       </SafeAreaView>
-    </Modal>
   );
 }
 

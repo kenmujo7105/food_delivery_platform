@@ -15,7 +15,8 @@ import {
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { MapAddressPickerModal } from '@/components/MapAddressPickerModal';
-import { COLORS, formatVnd } from '@/constants/foodTheme';
+import { StatusBadge } from '@/components/StatusBadge';
+import { COLORS, formatVnd, RESTAURANT_STATUS_META } from '@/constants/foodTheme';
 import { api } from '@/lib/api';
 import { buildGoogleMapsPlaceUrl, openGoogleMapsUrl } from '@/lib/maps';
 import type { MapAddressInput, MenuItem, Restaurant } from '@/types/api';
@@ -27,19 +28,25 @@ export default function OwnerRestaurantsScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Add dish modal
+  // Add / edit dish modal
   const [addingForId, setAddingForId] = useState<string | null>(null);
+  const [editingDish, setEditingDish] = useState<MenuItem | null>(null);
   const [dishName, setDishName] = useState('');
   const [dishPrice, setDishPrice] = useState('');
   const [dishCategory, setDishCategory] = useState('Món chính');
+  const [dishDesc, setDishDesc] = useState('');
   const [savingDish, setSavingDish] = useState(false);
 
   // Create / edit restaurant modal
   const [restModalVisible, setRestModalVisible] = useState(false);
   const [editingRest, setEditingRest] = useState<Restaurant | null>(null);
   const [restName, setRestName] = useState('');
+  const [restDesc, setRestDesc] = useState('');
+  const [restCuisines, setRestCuisines] = useState('');
   const [restPhone, setRestPhone] = useState('');
   const [restFee, setRestFee] = useState('15000');
+  const [restMinOrder, setRestMinOrder] = useState('0');
+  const [restEstMin, setRestEstMin] = useState('25');
   const [restMapAddr, setRestMapAddr] = useState<MapAddressInput | null>(null);
   const [restMapModal, setRestMapModal] = useState(false);
   const [savingRest, setSavingRest] = useState(false);
@@ -104,7 +111,25 @@ export default function OwnerRestaurantsScreen() {
     }
   };
 
-  const handleAddDish = async () => {
+  const openAddDish = (restId: string) => {
+    setEditingDish(null);
+    setAddingForId(restId);
+    setDishName('');
+    setDishPrice('');
+    setDishCategory('Món chính');
+    setDishDesc('');
+  };
+
+  const openEditDish = (restId: string, item: MenuItem) => {
+    setEditingDish(item);
+    setAddingForId(restId);
+    setDishName(item.name);
+    setDishPrice(String(item.price));
+    setDishCategory(item.category || 'Món chính');
+    setDishDesc(item.description || '');
+  };
+
+  const handleSaveDish = async () => {
     if (!addingForId) return;
     const price = parseInt(dishPrice, 10);
     if (!dishName.trim() || !Number.isInteger(price) || price < 0) {
@@ -113,30 +138,67 @@ export default function OwnerRestaurantsScreen() {
     }
     setSavingDish(true);
     try {
-      const created = await api.addMenuItem(addingForId, {
+      const payload = {
         name: dishName.trim(),
         price,
         category: dishCategory.trim() || 'Món chính',
-      });
-      setMenus((prev) => ({
-        ...prev,
-        [addingForId]: [...(prev[addingForId] || []), created],
-      }));
+        description: dishDesc.trim() || undefined,
+      };
+      if (editingDish) {
+        const updated = await api.updateMenuItem(editingDish.id, payload);
+        setMenus((prev) => ({
+          ...prev,
+          [addingForId]: (prev[addingForId] || []).map((m) => (m.id === updated.id ? updated : m)),
+        }));
+      } else {
+        const created = await api.addMenuItem(addingForId, payload);
+        setMenus((prev) => ({
+          ...prev,
+          [addingForId]: [...(prev[addingForId] || []), created],
+        }));
+      }
       setDishName('');
       setDishPrice('');
+      setDishDesc('');
+      setEditingDish(null);
       setAddingForId(null);
     } catch (err: any) {
-      Alert.alert('Không thể thêm món', err?.message || 'Vui lòng thử lại');
+      Alert.alert('Không thể lưu món', err?.message || 'Vui lòng thử lại');
     } finally {
       setSavingDish(false);
     }
   };
 
+  const handleDeleteDish = (restId: string, item: MenuItem) => {
+    Alert.alert('Xoá món ăn?', `Bạn chắc chắn muốn xoá "${item.name}" khỏi thực đơn?`, [
+      { text: 'Huỷ', style: 'cancel' },
+      {
+        text: 'Xoá món',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await api.deleteMenuItem(item.id);
+            setMenus((prev) => ({
+              ...prev,
+              [restId]: (prev[restId] || []).filter((m) => m.id !== item.id),
+            }));
+          } catch (err: any) {
+            Alert.alert('Không thể xoá món', err?.message || 'Vui lòng thử lại');
+          }
+        },
+      },
+    ]);
+  };
+
   const openCreateRestaurant = () => {
     setEditingRest(null);
     setRestName('');
+    setRestDesc('');
+    setRestCuisines('');
     setRestPhone('');
     setRestFee('15000');
+    setRestMinOrder('0');
+    setRestEstMin('25');
     setRestMapAddr(null);
     setRestModalVisible(true);
   };
@@ -144,8 +206,12 @@ export default function OwnerRestaurantsScreen() {
   const openEditRestaurant = (r: Restaurant) => {
     setEditingRest(r);
     setRestName(r.name);
+    setRestDesc(r.description || '');
+    setRestCuisines((r.cuisines || []).join(', '));
     setRestPhone(r.phone || '');
     setRestFee(String(r.deliveryFee ?? 15000));
+    setRestMinOrder(String(r.minOrder ?? 0));
+    setRestEstMin(String(r.estimatedDeliveryMinutes ?? 25));
     setRestMapAddr(
       typeof r.latitude === 'number' && typeof r.longitude === 'number'
         ? {
@@ -171,14 +237,22 @@ export default function OwnerRestaurantsScreen() {
     }
     setSavingRest(true);
     try {
+      const cuisines = restCuisines
+        .split(',')
+        .map((c) => c.trim())
+        .filter(Boolean);
       const payload = {
         name: restName.trim(),
+        description: restDesc.trim() || undefined,
+        cuisines: cuisines.length > 0 ? cuisines : undefined,
         address: restMapAddr.formattedAddress.trim(),
         latitude: restMapAddr.latitude,
         longitude: restMapAddr.longitude,
         placeId: restMapAddr.placeId || null,
         phone: restPhone.trim() || undefined,
         deliveryFee: Math.max(0, parseInt(restFee, 10) || 15000),
+        minOrder: Math.max(0, parseInt(restMinOrder, 10) || 0),
+        estimatedDeliveryMinutes: Math.min(180, Math.max(5, parseInt(restEstMin, 10) || 25)),
       };
       if (editingRest) {
         await api.updateRestaurant(editingRest.id, payload);
@@ -231,11 +305,15 @@ export default function OwnerRestaurantsScreen() {
       {restaurants.map((rest) => {
         const expanded = expandedId === rest.id;
         const menuItems = menus[rest.id] || [];
+        const stMeta = RESTAURANT_STATUS_META[rest.status] || RESTAURANT_STATUS_META.pending;
         return (
           <View key={rest.id} style={styles.card}>
             <Pressable style={styles.cardHeader} onPress={() => toggleExpand(rest.id)}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.restName}>{rest.name}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <Text style={styles.restName}>{rest.name}</Text>
+                  <StatusBadge label={stMeta.label} color={stMeta.color} bg={stMeta.bg} />
+                </View>
                 <Text style={styles.restAddress}>{rest.address}</Text>
                 <View style={styles.restActionRow}>
                   <Pressable
@@ -274,7 +352,7 @@ export default function OwnerRestaurantsScreen() {
                   <Text style={styles.menuTitle}>Thực đơn ({menuItems.length} món)</Text>
                   <Pressable
                     style={styles.addChip}
-                    onPress={() => setAddingForId(rest.id)}
+                    onPress={() => openAddDish(rest.id)}
                   >
                     <Ionicons name="add" size={16} color={COLORS.primary} />
                     <Text style={styles.addChipText}>Thêm món</Text>
@@ -289,6 +367,20 @@ export default function OwnerRestaurantsScreen() {
                         {formatVnd(item.price)} · {item.category || 'Khác'}
                       </Text>
                     </View>
+                    <Pressable
+                      style={styles.dishIconBtn}
+                      onPress={() => openEditDish(rest.id, item)}
+                      hitSlop={6}
+                    >
+                      <Ionicons name="create-outline" size={17} color={COLORS.textMuted} />
+                    </Pressable>
+                    <Pressable
+                      style={styles.dishIconBtn}
+                      onPress={() => handleDeleteDish(rest.id, item)}
+                      hitSlop={6}
+                    >
+                      <Ionicons name="trash-outline" size={17} color={COLORS.danger} />
+                    </Pressable>
                     <Switch
                       value={item.isAvailable}
                       onValueChange={(val) => handleToggleItem(rest.id, item, val)}
@@ -311,7 +403,9 @@ export default function OwnerRestaurantsScreen() {
       >
         <View style={styles.backdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Thêm món mới</Text>
+            <Text style={styles.modalTitle}>
+              {editingDish ? `Sửa món: ${editingDish.name}` : 'Thêm món mới'}
+            </Text>
             <TextInput
               style={styles.input}
               value={dishName}
@@ -334,22 +428,34 @@ export default function OwnerRestaurantsScreen() {
               placeholder="Danh mục (vd: Phở, Đồ uống)"
               placeholderTextColor={COLORS.textLight}
             />
+            <TextInput
+              style={styles.input}
+              value={dishDesc}
+              onChangeText={setDishDesc}
+              placeholder="Mô tả món (tuỳ chọn)"
+              placeholderTextColor={COLORS.textLight}
+            />
             <View style={styles.modalActions}>
               <Pressable
                 style={[styles.modalBtn, { backgroundColor: COLORS.bg }]}
-                onPress={() => setAddingForId(null)}
+                onPress={() => {
+                  setEditingDish(null);
+                  setAddingForId(null);
+                }}
               >
                 <Text style={{ color: COLORS.textMuted, fontWeight: '700' }}>Huỷ</Text>
               </Pressable>
               <Pressable
                 style={[styles.modalBtn, { backgroundColor: COLORS.primary }]}
-                onPress={handleAddDish}
+                onPress={handleSaveDish}
                 disabled={savingDish}
               >
                 {savingDish ? (
                   <ActivityIndicator color="#fff" size="small" />
                 ) : (
-                  <Text style={{ color: '#fff', fontWeight: '800' }}>Lưu món</Text>
+                  <Text style={{ color: '#fff', fontWeight: '800' }}>
+                    {editingDish ? 'Lưu thay đổi' : 'Lưu món'}
+                  </Text>
                 )}
               </Pressable>
             </View>
@@ -363,65 +469,99 @@ export default function OwnerRestaurantsScreen() {
         onRequestClose={() => setRestModalVisible(false)}
       >
         <View style={styles.backdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>
-              {editingRest ? `Sửa quán: ${editingRest.name}` : 'Đăng ký nhà hàng mới'}
-            </Text>
-            <TextInput
-              style={styles.input}
-              value={restName}
-              onChangeText={setRestName}
-              placeholder="Tên nhà hàng *"
-              placeholderTextColor={COLORS.textLight}
-            />
-            <Pressable style={styles.mapPickerBtn} onPress={() => setRestMapModal(true)}>
-              <Ionicons
-                name={restMapAddr ? 'checkmark-circle' : 'map-outline'}
-                size={18}
-                color={restMapAddr ? COLORS.success : COLORS.primary}
-              />
-              <Text style={styles.mapPickerText} numberOfLines={2}>
-                {restMapAddr
-                  ? restMapAddr.formattedAddress
-                  : 'Chọn vị trí quán trên bản đồ *'}
+          <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
+            <View style={styles.modalCard}>
+              <Text style={styles.modalTitle}>
+                {editingRest ? `Sửa quán: ${editingRest.name}` : 'Đăng ký nhà hàng mới'}
               </Text>
-            </Pressable>
-            <TextInput
-              style={styles.input}
-              value={restPhone}
-              onChangeText={setRestPhone}
-              keyboardType="phone-pad"
-              placeholder="Số điện thoại quán (tuỳ chọn)"
-              placeholderTextColor={COLORS.textLight}
-            />
-            <TextInput
-              style={styles.input}
-              value={restFee}
-              onChangeText={setRestFee}
-              keyboardType="number-pad"
-              placeholder="Phí giao hàng VNĐ (vd: 15000)"
-              placeholderTextColor={COLORS.textLight}
-            />
-            <View style={styles.modalActions}>
-              <Pressable
-                style={[styles.modalBtn, { backgroundColor: COLORS.bg }]}
-                onPress={() => setRestModalVisible(false)}
-              >
-                <Text style={{ color: COLORS.textMuted, fontWeight: '700' }}>Huỷ</Text>
+              <TextInput
+                style={styles.input}
+                value={restName}
+                onChangeText={setRestName}
+                placeholder="Tên nhà hàng *"
+                placeholderTextColor={COLORS.textLight}
+              />
+              <TextInput
+                style={styles.input}
+                value={restDesc}
+                onChangeText={setRestDesc}
+                placeholder="Mô tả ngắn về nhà hàng (tuỳ chọn)"
+                placeholderTextColor={COLORS.textLight}
+              />
+              <TextInput
+                style={styles.input}
+                value={restCuisines}
+                onChangeText={setRestCuisines}
+                placeholder="Ẩm thực (phân cách dấu phẩy, vd: Phở, Bún)"
+                placeholderTextColor={COLORS.textLight}
+              />
+              <Pressable style={styles.mapPickerBtn} onPress={() => setRestMapModal(true)}>
+                <Ionicons
+                  name={restMapAddr ? 'checkmark-circle' : 'map-outline'}
+                  size={18}
+                  color={restMapAddr ? COLORS.success : COLORS.primary}
+                />
+                <Text style={styles.mapPickerText} numberOfLines={2}>
+                  {restMapAddr
+                    ? restMapAddr.formattedAddress
+                    : 'Chọn vị trí quán trên bản đồ *'}
+                </Text>
               </Pressable>
-              <Pressable
-                style={[styles.modalBtn, { backgroundColor: COLORS.primary }]}
-                onPress={handleSaveRestaurant}
-                disabled={savingRest}
-              >
-                {savingRest ? (
-                  <ActivityIndicator color="#fff" size="small" />
-                ) : (
-                  <Text style={{ color: '#fff', fontWeight: '800' }}>Lưu quán</Text>
-                )}
-              </Pressable>
+              <TextInput
+                style={styles.input}
+                value={restPhone}
+                onChangeText={setRestPhone}
+                keyboardType="phone-pad"
+                placeholder="Số điện thoại quán (tuỳ chọn)"
+                placeholderTextColor={COLORS.textLight}
+              />
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TextInput
+                  style={[styles.input, { flex: 1 }]}
+                  value={restFee}
+                  onChangeText={setRestFee}
+                  keyboardType="number-pad"
+                  placeholder="Phí ship (VNĐ)"
+                  placeholderTextColor={COLORS.textLight}
+                />
+                <TextInput
+                  style={[styles.input, { flex: 1 }]}
+                  value={restMinOrder}
+                  onChangeText={setRestMinOrder}
+                  keyboardType="number-pad"
+                  placeholder="Đơn tối thiểu"
+                  placeholderTextColor={COLORS.textLight}
+                />
+              </View>
+              <TextInput
+                style={styles.input}
+                value={restEstMin}
+                onChangeText={setRestEstMin}
+                keyboardType="number-pad"
+                placeholder="Thời gian giao dự kiến (phút, vd: 25)"
+                placeholderTextColor={COLORS.textLight}
+              />
+              <View style={styles.modalActions}>
+                <Pressable
+                  style={[styles.modalBtn, { backgroundColor: COLORS.bg }]}
+                  onPress={() => setRestModalVisible(false)}
+                >
+                  <Text style={{ color: COLORS.textMuted, fontWeight: '700' }}>Huỷ</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.modalBtn, { backgroundColor: COLORS.primary }]}
+                  onPress={handleSaveRestaurant}
+                  disabled={savingRest}
+                >
+                  {savingRest ? (
+                    <ActivityIndicator color="#fff" size="small" />
+                  ) : (
+                    <Text style={{ color: '#fff', fontWeight: '800' }}>Lưu quán</Text>
+                  )}
+                </Pressable>
+              </View>
             </View>
-          </View>
+          </ScrollView>
         </View>
       </Modal>
 
@@ -494,6 +634,14 @@ const styles = StyleSheet.create({
   },
   dishName: { fontSize: 14, fontWeight: '700', color: COLORS.text },
   dishMeta: { fontSize: 12, color: COLORS.textMuted, marginTop: 2 },
+  dishIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    backgroundColor: COLORS.bg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.45)',

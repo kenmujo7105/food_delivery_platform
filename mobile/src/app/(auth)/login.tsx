@@ -12,11 +12,13 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Link, useRouter } from 'expo-router';
+import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS, DEMO_ACCOUNTS, ROLE_LABELS } from '@/constants/foodTheme';
 import { useAuth } from '@/context/AuthContext';
+import { GoogleAuthButton } from '@/components/GoogleAuthButton';
+import { PasswordInput } from '@/components/PasswordInput';
 import { ServerUrlModal } from '@/components/ServerUrlModal';
 import { getHomeRouteForRole } from '@/components/SharedProfileScreen';
 import type { RoleSelectionChallenge, SelfServiceRole, UserRole } from '@/types/api';
@@ -42,14 +44,18 @@ function getConflictReason(ownedRoles: UserRole[], candidate: SelfServiceRole): 
 }
 
 export default function LoginScreen() {
-  const { login, selectRole, apiUrl } = useAuth();
+  const { login, selectRole, googleAuth, apiUrl } = useAuth();
   const router = useRouter();
-  const [email, setEmail] = useState('customer@food.local');
-  const [password, setPassword] = useState('123456');
+  const params = useLocalSearchParams<{ email?: string }>();
+  const initialEmail = typeof params.email === 'string' && params.email ? params.email : 'customer@food.local';
+
+  const [email, setEmail] = useState(initialEmail);
+  const [password, setPassword] = useState(initialEmail === 'customer@food.local' ? '123456' : '');
   const [preferredRole, setPreferredRole] = useState<SelfServiceRole | null>(null);
   const [roleChallenge, setRoleChallenge] = useState<RoleSelectionChallenge | null>(null);
   const [selectingRole, setSelectingRole] = useState<UserRole | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [serverModal, setServerModal] = useState(false);
 
   const performLogin = async (
@@ -94,6 +100,49 @@ export default function LoginScreen() {
       Alert.alert('Không thể chọn vai trò', err?.message || 'Vui lòng thử lại');
     } finally {
       setSelectingRole(null);
+    }
+  };
+
+  const handleGoogleCredential = async (credential: string) => {
+    setGoogleBusy(true);
+    try {
+      const res = await googleAuth(credential, {
+        intent: 'login',
+        ...(preferredRole ? { preferredRole } : {}),
+        selectRolePrompt: true,
+      });
+      if (res.needsRegistration && res.registrationToken && res.googleProfile) {
+        router.push({
+          pathname: '/(auth)/register',
+          params: {
+            googleToken: res.registrationToken,
+            googleEmail: res.googleProfile.email,
+            googleName: res.googleProfile.fullName,
+          },
+        });
+        return;
+      }
+      if (res.requiresRoleSelection && res.roleSelectionToken && res.accountSummary) {
+        setRoleChallenge({
+          requiresRoleSelection: true,
+          roleSelectionToken: res.roleSelectionToken,
+          accountSummary: res.accountSummary,
+          roles: res.roles || [],
+          roleProfiles: res.roleProfiles || [],
+          availableRolesToAdd: res.availableRolesToAdd || [],
+          requestedRole: res.requestedRole,
+          requestedRoleStatus: res.requestedRoleStatus,
+          conflictReason: res.conflictReason,
+        });
+        return;
+      }
+      if (res.user) {
+        router.replace(getHomeRouteForRole(res.user.role));
+      }
+    } catch (err: any) {
+      Alert.alert('Đăng nhập Google thất bại', err?.message || 'Vui lòng thử lại');
+    } finally {
+      setGoogleBusy(false);
     }
   };
 
@@ -159,20 +208,26 @@ export default function LoginScreen() {
               placeholderTextColor={COLORS.textLight}
             />
 
-            <Text style={styles.label}>Mật khẩu</Text>
-            <TextInput
-              style={styles.input}
+            <View style={styles.roleHeaderRow}>
+              <Text style={styles.label}>Mật khẩu</Text>
+              <Pressable
+                onPress={() =>
+                  router.push({ pathname: '/(auth)/forgot-password', params: { email: email.trim() } })
+                }
+              >
+                <Text style={styles.clearRoleText}>Quên mật khẩu?</Text>
+              </Pressable>
+            </View>
+            <PasswordInput
               value={password}
               onChangeText={setPassword}
-              secureTextEntry
               placeholder="••••••"
-              placeholderTextColor={COLORS.textLight}
             />
 
             <Pressable
-              style={[styles.primaryBtn, submitting && { opacity: 0.7 }]}
+              style={[styles.primaryBtn, (submitting || googleBusy) && { opacity: 0.7 }]}
               onPress={() => performLogin(email, password, { preferredRole, prompt: true })}
-              disabled={submitting}
+              disabled={submitting || googleBusy}
             >
               {submitting ? (
                 <ActivityIndicator color="#fff" />
@@ -182,6 +237,19 @@ export default function LoginScreen() {
                 </Text>
               )}
             </Pressable>
+
+            <View style={styles.dividerRow}>
+              <View style={styles.dividerLine} />
+              <Text style={styles.dividerText}>HOẶC</Text>
+              <View style={styles.dividerLine} />
+            </View>
+
+            <GoogleAuthButton
+              mode="login"
+              disabled={submitting || googleBusy}
+              loading={googleBusy}
+              onCredential={handleGoogleCredential}
+            />
 
             <View style={styles.registerRow}>
               <Text style={styles.registerHint}>Chưa có tài khoản? </Text>
@@ -302,6 +370,26 @@ export default function LoginScreen() {
                   </Pressable>
                 );
               })}
+              {roleChallenge?.roleProfiles?.some((p) => p.role === 'admin' && p.status === 'active') && (
+                <Pressable
+                  disabled={Boolean(selectingRole)}
+                  onPress={() => handleChooseChallengeRole('admin', false)}
+                  style={[styles.choiceCard, styles.choiceCardActive]}
+                >
+                  <Text style={{ fontSize: 24 }}>🛡️</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.choiceTitle}>Quản trị viên</Text>
+                    <Text style={styles.choiceSub}>Admin Portal & giám sát hệ thống</Text>
+                  </View>
+                  {selectingRole === 'admin' ? (
+                    <ActivityIndicator size="small" color={COLORS.primary} />
+                  ) : (
+                    <View style={styles.enterBadge}>
+                      <Text style={styles.enterBadgeText}>Vào</Text>
+                    </View>
+                  )}
+                </Pressable>
+              )}
             </View>
           </View>
         </View>
@@ -384,6 +472,9 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   primaryBtnText: { color: '#fff', fontSize: 16, fontWeight: '800' },
+  dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 4 },
+  dividerLine: { flex: 1, height: 1, backgroundColor: COLORS.border },
+  dividerText: { fontSize: 11, fontWeight: '700', color: COLORS.textLight },
   registerRow: { flexDirection: 'row', justifyContent: 'center', marginTop: 8 },
   registerHint: { fontSize: 14, color: COLORS.textMuted },
   registerLink: { fontSize: 14, color: COLORS.primary, fontWeight: '800' },

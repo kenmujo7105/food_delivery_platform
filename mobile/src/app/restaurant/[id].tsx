@@ -21,10 +21,11 @@ export default function RestaurantDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { user } = useAuth();
-  const { restaurant: cartRest, addItem, decrementItem, getQuantity, totalItems, total } = useCart();
+  const { restaurant: cartRest, addItem, decrementItem, getQuantity, totalItems, subtotal, total } = useCart();
 
   const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
   const [menu, setMenu] = useState<MenuItem[]>([]);
+  const [activeCategory, setActiveCategory] = useState<string>('Tất cả');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -59,6 +60,10 @@ export default function RestaurantDetailScreen() {
     }
     return Array.from(map.entries());
   }, [menu]);
+
+  const categories = useMemo(() => ['Tất cả', ...grouped.map(([c]) => c)], [grouped]);
+  const visibleGroups =
+    activeCategory === 'Tất cả' ? grouped : grouped.filter(([c]) => c === activeCategory);
 
   const handleAdd = (item: MenuItem) => {
     if (!restaurant) return;
@@ -113,10 +118,12 @@ export default function RestaurantDetailScreen() {
 
   const media = resolveRestaurantMedia(restaurant.imageUrl, restaurant.name);
   const showingThisCart = user?.role === 'customer' && cartRest?.id === restaurant.id && totalItems > 0;
+  const minOrder = restaurant.minOrder ?? 0;
+  const belowMin = showingThisCart && minOrder > 0 && subtotal < minOrder;
 
   return (
     <View style={{ flex: 1, backgroundColor: COLORS.bg }}>
-      <ScrollView contentContainerStyle={[styles.content, showingThisCart && { paddingBottom: 100 }]}>
+      <ScrollView contentContainerStyle={[styles.content, showingThisCart && { paddingBottom: belowMin ? 136 : 100 }]}>
         <View style={[styles.heroWrap, { backgroundColor: media.accent }]}>
           <Image source={{ uri: media.url }} style={styles.heroImg} resizeMode="cover" />
         </View>
@@ -160,6 +167,12 @@ export default function RestaurantDetailScreen() {
                 Ship {formatVnd(restaurant.deliveryFee)}
               </Text>
             </View>
+            {minOrder > 0 && (
+              <View style={styles.metaItem}>
+                <Ionicons name="bag-handle-outline" size={15} color={COLORS.textMuted} />
+                <Text style={styles.metaText}>Tối thiểu {formatVnd(minOrder)}</Text>
+              </View>
+            )}
           </View>
 
           <View style={styles.addressRow}>
@@ -168,7 +181,28 @@ export default function RestaurantDetailScreen() {
           </View>
         </View>
 
-        {grouped.map(([category, items]) => (
+        {categories.length > 2 && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.catChips}
+          >
+            {categories.map((cat) => {
+              const active = activeCategory === cat;
+              return (
+                <Pressable
+                  key={cat}
+                  style={[styles.catChip, active && styles.catChipActive]}
+                  onPress={() => setActiveCategory(cat)}
+                >
+                  <Text style={[styles.catChipText, active && styles.catChipTextActive]}>{cat}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        )}
+
+        {visibleGroups.map(([category, items]) => (
           <View key={category} style={styles.categorySection}>
             <Text style={styles.categoryTitle}>{category}</Text>
             {items.map((item) => {
@@ -222,7 +256,16 @@ export default function RestaurantDetailScreen() {
 
       {showingThisCart && (
         <View style={styles.bottomBar}>
-          <Pressable style={styles.checkoutBtn} onPress={() => router.push('/checkout')}>
+          {belowMin && (
+            <Text style={styles.minOrderWarn}>
+              Cần thêm {formatVnd(minOrder - subtotal)} để đạt đơn tối thiểu ({formatVnd(minOrder)}).
+            </Text>
+          )}
+          <Pressable
+            style={[styles.checkoutBtn, belowMin && { opacity: 0.5 }]}
+            disabled={belowMin}
+            onPress={() => router.push('/checkout')}
+          >
             <View style={styles.badge}>
               <Text style={styles.badgeText}>{totalItems}</Text>
             </View>
@@ -260,6 +303,29 @@ const styles = StyleSheet.create({
   metaText: { fontSize: 13, color: COLORS.text, fontWeight: '600' },
   addressRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 },
   addressText: { fontSize: 12, color: COLORS.textMuted, flex: 1 },
+  catChips: { paddingHorizontal: 16, gap: 8, marginBottom: 14 },
+  catChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: COLORS.card,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  catChipActive: { backgroundColor: COLORS.secondary, borderColor: COLORS.secondary },
+  catChipText: { fontSize: 12, fontWeight: '700', color: COLORS.textMuted },
+  catChipTextActive: { color: '#fff' },
+  minOrderWarn: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#B45309',
+    backgroundColor: COLORS.warningSoft,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    marginBottom: 8,
+    textAlign: 'center',
+  },
   categorySection: { paddingHorizontal: 16, marginBottom: 16, gap: 10 },
   categoryTitle: { fontSize: 16, fontWeight: '900', color: COLORS.text },
   menuCard: {

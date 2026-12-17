@@ -9,6 +9,7 @@ import {
 } from '@/lib/api';
 import { deleteItem, getItem, setItem } from '@/lib/storage';
 import type {
+  GoogleAuthResponse,
   LoginResponse,
   MapAddressInput,
   SelfServiceRole,
@@ -51,6 +52,24 @@ interface AuthContextValue {
     roles: SelfServiceRole[];
     otp: string;
     displayName?: string;
+  }) => Promise<User>;
+  googleAuth: (
+    credential: string,
+    options?: {
+      role?: SelfServiceRole;
+      roles?: SelfServiceRole[];
+      intent?: 'login' | 'register';
+      preferredRole?: UserRole;
+      selectRolePrompt?: boolean;
+    },
+  ) => Promise<GoogleAuthResponse>;
+  googleComplete: (payload: {
+    registrationToken: string;
+    fullName: string;
+    phone: string;
+    address: MapAddressInput;
+    role?: SelfServiceRole;
+    roles?: SelfServiceRole[];
   }) => Promise<User>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -192,6 +211,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [applySession],
   );
 
+  const googleAuth = useCallback(
+    async (
+      credential: string,
+      options?: {
+        role?: SelfServiceRole;
+        roles?: SelfServiceRole[];
+        intent?: 'login' | 'register';
+        preferredRole?: UserRole;
+        selectRolePrompt?: boolean;
+      },
+    ) => {
+      const res = await api.googleAuth(credential, options);
+      if (!res.needsRegistration && !res.requiresRoleSelection && res.accessToken && res.user) {
+        await applySession(res.accessToken, res.user);
+      }
+      return res;
+    },
+    [applySession],
+  );
+
+  const googleComplete = useCallback(
+    async (payload: {
+      registrationToken: string;
+      fullName: string;
+      phone: string;
+      address: MapAddressInput;
+      role?: SelfServiceRole;
+      roles?: SelfServiceRole[];
+    }) => {
+      const res = await api.googleComplete(payload);
+      return applySession(res.accessToken, res.user);
+    },
+    [applySession],
+  );
+
   const logout = useCallback(async () => {
     await clearSession();
   }, [clearSession]);
@@ -220,6 +274,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         addMyRole,
         register,
         addRoleToExistingAccount,
+        googleAuth,
+        googleComplete,
         logout,
         refreshUser,
         updateApiUrl,

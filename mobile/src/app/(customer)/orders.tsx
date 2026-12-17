@@ -14,8 +14,18 @@ import { api } from '@/lib/api';
 import { StatusBadge } from '@/components/StatusBadge';
 import type { Order } from '@/types/api';
 
+type OrderFilter = 'all' | 'active' | 'delivered' | 'cancelled';
+
+const FILTERS: { key: OrderFilter; label: string }[] = [
+  { key: 'all', label: 'Tất cả' },
+  { key: 'active', label: 'Đang xử lý' },
+  { key: 'delivered', label: 'Đã giao' },
+  { key: 'cancelled', label: 'Đã huỷ' },
+];
+
 export default function CustomerOrdersScreen() {
   const router = useRouter();
+  const [filter, setFilter] = useState<OrderFilter>('all');
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -23,7 +33,15 @@ export default function CustomerOrdersScreen() {
   const loadOrders = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const res = await api.myOrders({ limit: 50 });
+      const statusParam =
+        filter === 'active'
+          ? 'pending_payment,placed,confirmed,preparing,ready_for_pickup,delivering'
+          : filter === 'delivered'
+            ? 'delivered'
+            : filter === 'cancelled'
+              ? 'cancelled'
+              : undefined;
+      const res = await api.myOrders({ status: statusParam, limit: 50 });
       setOrders(res.items);
     } catch {
       /* ignore */
@@ -31,7 +49,7 @@ export default function CustomerOrdersScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [filter]);
 
   useFocusEffect(
     useCallback(() => {
@@ -50,10 +68,25 @@ export default function CustomerOrdersScreen() {
   }
 
   return (
-    <FlatList
-      style={styles.container}
-      contentContainerStyle={styles.content}
-      data={orders}
+    <View style={styles.container}>
+      <View style={styles.filterBar}>
+        {FILTERS.map((f) => (
+          <Pressable
+            key={f.key}
+            style={[styles.filterPill, filter === f.key && styles.filterPillActive]}
+            onPress={() => setFilter(f.key)}
+          >
+            <Text style={[styles.filterText, filter === f.key && styles.filterTextActive]}>
+              {f.label}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+
+      <FlatList
+        style={styles.container}
+        contentContainerStyle={styles.content}
+        data={orders}
       keyExtractor={(o) => o.id}
       refreshControl={
         <RefreshControl
@@ -105,16 +138,36 @@ export default function CustomerOrdersScreen() {
       ListEmptyComponent={
         <View style={styles.center}>
           <Text style={{ fontSize: 40 }}>🧾</Text>
-          <Text style={styles.emptyTitle}>Bạn chưa có đơn hàng nào</Text>
+          <Text style={styles.emptyTitle}>Không có đơn hàng nào</Text>
           <Text style={styles.emptySub}>Hãy chọn quán ngon ở tab Khám phá để đặt món ngay!</Text>
         </View>
       }
-    />
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
+  filterBar: {
+    flexDirection: 'row',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: COLORS.card,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  filterPill: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: COLORS.bg,
+    alignItems: 'center',
+  },
+  filterPillActive: { backgroundColor: COLORS.primarySoft },
+  filterText: { fontSize: 12, fontWeight: '700', color: COLORS.textMuted },
+  filterTextActive: { color: COLORS.primary },
   content: { padding: 16, gap: 12, flexGrow: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 8 },
   card: {

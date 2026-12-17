@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -15,6 +15,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS, formatVnd, resolveRestaurantMedia } from '@/constants/foodTheme';
+import { NotificationBellButton } from '@/components/NotificationBellButton';
 import { api } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
 import { useCart } from '@/context/CartContext';
@@ -29,10 +30,12 @@ export default function CustomerHomeScreen() {
   const [cuisines, setCuisines] = useState<string[]>([]);
   const [selectedCuisine, setSelectedCuisine] = useState<string>('');
   const [search, setSearch] = useState('');
-  const [sort, setSort] = useState<'rating' | 'deliveryFee'>('rating');
+  const [sort, setSort] = useState<'rating' | 'deliveryFee' | 'newest'>('rating');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const hasLoadedRef = useRef(false);
+  const cuisinesLoadedRef = useRef(false);
 
   const loadData = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -46,10 +49,14 @@ export default function CustomerHomeScreen() {
             sort,
             limit: 30,
           }),
-          cuisines.length === 0 ? api.listCuisines() : Promise.resolve(cuisines),
+          cuisinesLoadedRef.current ? Promise.resolve(null) : api.listCuisines(),
         ]);
         setRestaurants(resList.items);
-        if (cuisines.length === 0) setCuisines(resCuisines);
+        hasLoadedRef.current = true;
+        if (resCuisines) {
+          cuisinesLoadedRef.current = true;
+          setCuisines(resCuisines);
+        }
       } catch (err: any) {
         setError(err?.message || 'Không thể tải danh sách nhà hàng');
       } finally {
@@ -57,15 +64,15 @@ export default function CustomerHomeScreen() {
         setRefreshing(false);
       }
     },
-    [search, selectedCuisine, sort, cuisines],
+    [search, selectedCuisine, sort],
   );
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      void loadData({ silent: restaurants.length > 0 });
+      void loadData({ silent: hasLoadedRef.current });
     }, 250);
     return () => clearTimeout(timer);
-  }, [search, selectedCuisine, sort]);
+  }, [loadData]);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -130,10 +137,11 @@ export default function CustomerHomeScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.topHeader}>
-        <View>
-          <Text style={styles.greeting}>Xin chào, {user?.fullName || 'Khách hàng'} 👋</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.greeting}>Xin chào, {user?.activeProfile?.displayName || user?.fullName || 'Khách hàng'} 👋</Text>
           <Text style={styles.subGreeting}>Hôm nay bạn muốn ăn gì?</Text>
         </View>
+        <NotificationBellButton />
       </View>
 
       <View style={styles.searchWrap}>
@@ -194,7 +202,15 @@ export default function CustomerHomeScreen() {
             onPress={() => setSort('deliveryFee')}
           >
             <Text style={[styles.sortText, sort === 'deliveryFee' && styles.sortTextActive]}>
-              Ship rẻ nhất
+              Ship rẻ
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[styles.sortPill, sort === 'newest' && styles.sortPillActive]}
+            onPress={() => setSort('newest')}
+          >
+            <Text style={[styles.sortText, sort === 'newest' && styles.sortTextActive]}>
+              Mới nhất
             </Text>
           </Pressable>
         </View>
@@ -248,7 +264,15 @@ export default function CustomerHomeScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.bg },
-  topHeader: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8 },
+  topHeader: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
   greeting: { fontSize: 20, fontWeight: '900', color: COLORS.text },
   subGreeting: { fontSize: 13, color: COLORS.textMuted, marginTop: 2 },
   searchWrap: {

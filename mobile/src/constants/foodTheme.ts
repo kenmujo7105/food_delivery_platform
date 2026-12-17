@@ -1,4 +1,11 @@
-import type { DeliveryStatus, OrderStatus, PaymentStatus, UserRole } from '@/types/api';
+import type {
+  DeliveryStatus,
+  OrderStatus,
+  PaymentRecordStatus,
+  PaymentStatus,
+  RestaurantStatus,
+  UserRole,
+} from '@/types/api';
 
 export const COLORS = {
   primary: '#EE4D2D',
@@ -52,6 +59,35 @@ export const DELIVERY_STATUS_META: Record<DeliveryStatus, { label: string; color
   failed: { label: 'Giao thất bại', color: '#DC2626', bg: '#FEE2E2' },
 };
 
+export const PAYMENT_RECORD_STATUS_META: Record<
+  PaymentRecordStatus,
+  { label: string; color: string; bg: string }
+> = {
+  pending: { label: 'Đang chờ', color: '#D97706', bg: '#FEF3C7' },
+  succeeded: { label: 'Thành công', color: '#059669', bg: '#D1FAE5' },
+  failed: { label: 'Thất bại', color: '#DC2626', bg: '#FEE2E2' },
+  refunded: { label: 'Đã hoàn tiền', color: '#0284C7', bg: '#E0F2FE' },
+  cancelled: { label: 'Đã huỷ', color: '#6B7280', bg: '#F3F4F6' },
+};
+
+export const RESTAURANT_STATUS_META: Record<
+  RestaurantStatus,
+  { label: string; color: string; bg: string }
+> = {
+  pending: { label: 'Chờ duyệt', color: '#D97706', bg: '#FEF3C7' },
+  approved: { label: 'Đã duyệt', color: '#059669', bg: '#D1FAE5' },
+  rejected: { label: 'Bị từ chối', color: '#DC2626', bg: '#FEE2E2' },
+  suspended: { label: 'Tạm đình chỉ', color: '#7C3AED', bg: '#EDE9FE' },
+};
+
+export const ACTOR_LABELS: Record<string, string> = {
+  customer: 'Khách hàng',
+  restaurant_owner: 'Chủ quán',
+  shipper: 'Shipper',
+  admin: 'Quản trị viên',
+  system: 'Hệ thống (Saga)',
+};
+
 export const ROLE_LABELS: Record<UserRole, string> = {
   customer: 'Khách hàng',
   restaurant_owner: 'Chủ quán',
@@ -64,6 +100,7 @@ export const DEMO_ACCOUNTS: { label: string; sub: string; email: string; role: U
   { label: 'Chủ quán 1', sub: 'Phở, Cơm tấm, Bánh mì', email: 'owner@food.local', role: 'restaurant_owner', icon: '🍜' },
   { label: 'Chủ quán 2', sub: 'Sushi, Pizza, Trà sữa', email: 'owner2@food.local', role: 'restaurant_owner', icon: '🍣' },
   { label: 'Shipper', sub: 'shipper@food.local', email: 'shipper@food.local', role: 'shipper', icon: '🛵' },
+  { label: 'Quản trị viên', sub: 'admin@food.local', email: 'admin@food.local', role: 'admin', icon: '🛡️' },
   { label: 'Khách + Chủ quán', sub: '2 vai trò · 1 email', email: 'owner-customer@food.local', role: 'customer', icon: '✨', multi: true },
   { label: 'Khách + Shipper', sub: '2 vai trò · 1 email', email: 'shipper-customer@food.local', role: 'customer', icon: '⚡', multi: true },
 ];

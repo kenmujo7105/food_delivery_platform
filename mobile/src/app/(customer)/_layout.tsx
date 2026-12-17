@@ -1,6 +1,8 @@
 import React from 'react';
+import { View } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { NotificationBellButton } from '@/components/NotificationBellButton';
 import { COLORS } from '@/constants/foodTheme';
 
 export default function CustomerTabsLayout() {
@@ -20,6 +22,11 @@ export default function CustomerTabsLayout() {
         headerStyle: { backgroundColor: COLORS.card },
         headerTitleStyle: { fontWeight: '800', color: COLORS.text },
         headerShadowVisible: false,
+        headerRight: () => (
+          <View style={{ marginRight: 14 }}>
+            <NotificationBellButton />
+          </View>
+        ),
       }}
     >
       <Tabs.Screen

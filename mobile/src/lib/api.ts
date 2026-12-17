@@ -9,6 +9,7 @@ import type {
   DeliveryStatus,
   DeliveryTracking,
   DeliveryTrackingConfig,
+  GoogleAuthResponse,
   LocationSource,
   HealthResponse,
   LoginResponse,
@@ -21,8 +22,12 @@ import type {
   OtpSentResponse,
   PaginatedResponse,
   PaymentMethod,
+  PaymentRecord,
+  PaymentRecordStatus,
   Restaurant,
+  RestaurantStatus,
   RoleProfile,
+  RoleProfileStatus,
   SelfServiceRole,
   User,
   UserAddress,
@@ -107,6 +112,10 @@ async function request<T>(
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     });
+
+    if (res.status === 204) {
+      return undefined as T;
+    }
 
     const text = await res.text();
     let data: any = null;
@@ -246,7 +255,67 @@ export const api = {
       auth: false,
     }),
 
+  forgotPassword: (email: string) =>
+    request<OtpSentResponse>('/api/auth/forgot-password', {
+      method: 'POST',
+      body: { email },
+      auth: false,
+    }),
+
+  verifyResetOtp: (email: string, otp: string) =>
+    request<{ message: string; resetToken: string; expiresInSeconds: number }>(
+      '/api/auth/verify-reset-otp',
+      {
+        method: 'POST',
+        body: { email, otp },
+        auth: false,
+      },
+    ),
+
+  resetPassword: (payload: { email: string; newPassword: string; otp?: string; resetToken?: string }) =>
+    request<{ message: string }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: payload,
+      auth: false,
+    }),
+
+  googleAuth: (
+    credential: string,
+    options?: {
+      role?: SelfServiceRole;
+      roles?: SelfServiceRole[];
+      intent?: 'login' | 'register';
+      preferredRole?: UserRole;
+      selectRolePrompt?: boolean;
+    },
+  ) =>
+    request<GoogleAuthResponse>('/api/auth/google', {
+      method: 'POST',
+      body: { credential, ...(options || {}) },
+      auth: false,
+    }),
+
+  googleComplete: (payload: {
+    registrationToken: string;
+    fullName: string;
+    phone: string;
+    address: MapAddressInput;
+    role?: SelfServiceRole;
+    roles?: SelfServiceRole[];
+  }) =>
+    request<AuthResponse>('/api/auth/google/complete', {
+      method: 'POST',
+      body: payload,
+      auth: false,
+    }),
+
   me: () => request<User>('/api/users/me'),
+
+  updateProfile: (payload: { fullName?: string; phone?: string; address?: string }) =>
+    request<User>('/api/users/me', { method: 'PUT', body: payload }),
+
+  changePassword: (payload: { currentPassword?: string; newPassword: string }) =>
+    request<void>('/api/users/me/password', { method: 'PUT', body: payload }),
 
   addMyRole: (payload: {
     role: SelfServiceRole;
@@ -261,6 +330,36 @@ export const api = {
       user: User;
       accessToken?: string;
     }>('/api/users/me/roles', { method: 'POST', body: payload }),
+
+  updateMyRoleProfile: (
+    role: UserRole,
+    payload: { displayName?: string; contactPhone?: string; metadata?: Record<string, unknown> },
+  ) =>
+    request<{ profile: RoleProfile; user: User }>(`/api/users/me/roles/${role}`, {
+      method: 'PATCH',
+      body: payload,
+    }),
+
+  setDefaultRole: (role: UserRole) =>
+    request<{ profile: RoleProfile; user: User }>(`/api/users/me/roles/${role}/default`, {
+      method: 'PATCH',
+    }),
+
+  listUsers: (params?: { role?: UserRole; search?: string; page?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.role) qs.set('role', params.role);
+    if (params?.search) qs.set('search', params.search);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const q = qs.toString();
+    return request<PaginatedResponse<User>>(`/api/users${q ? `?${q}` : ''}`);
+  },
+
+  setUserStatus: (id: string, isActive: boolean) =>
+    request<User>(`/api/users/${id}/status`, { method: 'PATCH', body: { isActive } }),
+
+  setUserRoleStatus: (id: string, role: UserRole, status: RoleProfileStatus) =>
+    request<User>(`/api/users/${id}/roles/${role}/status`, { method: 'PATCH', body: { status } }),
 
   listAddresses: () => request<UserAddress[]>('/api/users/me/addresses'),
 
@@ -277,11 +376,20 @@ export const api = {
     request<{ addresses: UserAddress[] }>(`/api/users/me/addresses/${addressId}`, { method: 'DELETE' }),
 
   // Restaurants & Menu
-  listRestaurants: (params?: { search?: string; cuisine?: string; sort?: string; limit?: number }) => {
+  listRestaurants: (params?: {
+    search?: string;
+    cuisine?: string;
+    status?: RestaurantStatus;
+    sort?: string;
+    page?: number;
+    limit?: number;
+  }) => {
     const qs = new URLSearchParams();
     if (params?.search) qs.set('search', params.search);
     if (params?.cuisine) qs.set('cuisine', params.cuisine);
+    if (params?.status) qs.set('status', params.status);
     if (params?.sort) qs.set('sort', params.sort);
+    if (params?.page) qs.set('page', String(params.page));
     if (params?.limit) qs.set('limit', String(params.limit));
     const q = qs.toString();
     return request<PaginatedResponse<Restaurant>>(`/api/restaurants${q ? `?${q}` : ''}`);
@@ -340,12 +448,34 @@ export const api = {
       body: { isOpen },
     }),
 
+  setRestaurantStatus: (id: string, status: RestaurantStatus) =>
+    request<Restaurant>(`/api/restaurants/${id}/status`, {
+      method: 'PATCH',
+      body: { status },
+    }),
+
   addMenuItem: (
     restaurantId: string,
-    payload: { name: string; price: number; category?: string; description?: string },
+    payload: { name: string; price: number; category?: string; description?: string; imageUrl?: string },
   ) =>
     request<MenuItem>(`/api/restaurants/${restaurantId}/menu`, {
       method: 'POST',
+      body: payload,
+    }),
+
+  updateMenuItem: (
+    id: string,
+    payload: Partial<{
+      name: string;
+      price: number;
+      category: string;
+      description: string;
+      imageUrl: string;
+      isAvailable: boolean;
+    }>,
+  ) =>
+    request<MenuItem>(`/api/menu-items/${id}`, {
+      method: 'PUT',
       body: payload,
     }),
 
@@ -393,6 +523,15 @@ export const api = {
     return request<PaginatedResponse<Order>>(`/api/orders/restaurant${q ? `?${q}` : ''}`);
   },
 
+  allOrders: (params?: { status?: string; page?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const q = qs.toString();
+    return request<PaginatedResponse<Order>>(`/api/orders${q ? `?${q}` : ''}`);
+  },
+
   getOrder: (id: string) => request<Order>(`/api/orders/${id}`),
 
   cancelOrder: (id: string, reason?: string) =>
@@ -416,13 +555,34 @@ export const api = {
       body: { amount },
     }),
 
+  myPayments: (params?: { status?: PaymentRecordStatus; page?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const q = qs.toString();
+    return request<PaginatedResponse<PaymentRecord>>(`/api/payments/me${q ? `?${q}` : ''}`);
+  },
+
+  allPayments: (params?: { status?: PaymentRecordStatus; page?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const q = qs.toString();
+    return request<PaginatedResponse<PaymentRecord>>(`/api/payments${q ? `?${q}` : ''}`);
+  },
+
+  getPaymentByOrder: (orderId: string) =>
+    request<PaymentRecord>(`/api/payments/order/${orderId}`),
+
   // Deliveries
   listDeliveries: () => request<Delivery[]>('/api/deliveries'),
 
-  updateDeliveryStatus: (id: number, status: DeliveryStatus) =>
+  updateDeliveryStatus: (id: number, status: DeliveryStatus, reason?: string) =>
     request<Delivery>(`/api/deliveries/${id}/status`, {
       method: 'PATCH',
-      body: { status },
+      body: { status, ...(reason ? { reason } : {}) },
     }),
 
   getDeliveryConfig: () => request<DeliveryTrackingConfig>('/api/deliveries/config'),

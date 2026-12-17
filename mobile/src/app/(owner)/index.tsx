@@ -3,14 +3,22 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Modal,
   Pressable,
   RefreshControl,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { COLORS, formatTime, formatVnd, ORDER_STATUS_META } from '@/constants/foodTheme';
+import {
+  COLORS,
+  formatTime,
+  formatVnd,
+  ORDER_STATUS_META,
+  PAYMENT_STATUS_META,
+} from '@/constants/foodTheme';
 import { api } from '@/lib/api';
 import { StatusBadge } from '@/components/StatusBadge';
 import type { Order, OrderStatus } from '@/types/api';
@@ -24,6 +32,8 @@ export default function OwnerOrdersScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [rejectOrder, setRejectOrder] = useState<Order | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
 
   const loadOrders = useCallback(
     async (silent = false) => {
@@ -53,10 +63,12 @@ export default function OwnerOrdersScreen() {
     }, [loadOrders, orders.length]),
   );
 
-  const advanceStatus = async (orderId: string, nextStatus: OrderStatus) => {
+  const advanceStatus = async (orderId: string, nextStatus: OrderStatus, note?: string) => {
     setBusyId(orderId);
     try {
-      await api.updateOrderStatus(orderId, nextStatus);
+      await api.updateOrderStatus(orderId, nextStatus, note);
+      setRejectOrder(null);
+      setRejectReason('');
       await loadOrders(true);
     } catch (err: any) {
       Alert.alert('Không thể cập nhật', err?.message || 'Thử lại sau');
@@ -73,7 +85,10 @@ export default function OwnerOrdersScreen() {
           <Pressable
             style={[styles.btn, styles.btnDanger]}
             disabled={busy}
-            onPress={() => advanceStatus(order.id, 'cancelled')}
+            onPress={() => {
+              setRejectReason('');
+              setRejectOrder(order);
+            }}
           >
             <Text style={styles.btnDangerText}>Từ chối</Text>
           </Pressable>
@@ -97,7 +112,10 @@ export default function OwnerOrdersScreen() {
           <Pressable
             style={[styles.btn, styles.btnDanger]}
             disabled={busy}
-            onPress={() => advanceStatus(order.id, 'cancelled')}
+            onPress={() => {
+              setRejectReason('');
+              setRejectOrder(order);
+            }}
           >
             <Text style={styles.btnDangerText}>Huỷ đơn</Text>
           </Pressable>
@@ -154,6 +172,12 @@ export default function OwnerOrdersScreen() {
         </Pressable>
       </View>
 
+      <View style={styles.hintBanner}>
+        <Text style={styles.hintBannerText}>
+          Khi quán bấm Xác nhận, Delivery Service tạo phiếu cho Shipper nhận trước; Shipper chỉ bắt đầu giao sau khi quán báo Sẵn sàng.
+        </Text>
+      </View>
+
       {loading && orders.length === 0 ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={COLORS.primary} />
@@ -175,6 +199,7 @@ export default function OwnerOrdersScreen() {
           }
           renderItem={({ item }) => {
             const meta = ORDER_STATUS_META[item.status] || ORDER_STATUS_META.placed;
+            const payMeta = PAYMENT_STATUS_META[item.payment.status] || PAYMENT_STATUS_META.pending;
             return (
               <Pressable
                 style={styles.card}
@@ -187,9 +212,16 @@ export default function OwnerOrdersScreen() {
                   <StatusBadge label={meta.label} color={meta.color} bg={meta.bg} />
                 </View>
 
-                <Text style={styles.metaLine}>
-                  #{item.id.slice(0, 8).toUpperCase()} · {formatTime(item.createdAt)}
-                </Text>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.metaLine}>
+                    #{item.id.slice(0, 8).toUpperCase()} · {formatTime(item.createdAt)}
+                  </Text>
+                  <StatusBadge
+                    label={`${item.payment.method.toUpperCase()} · ${payMeta.label}`}
+                    color={payMeta.color}
+                    bg={payMeta.bg}
+                  />
+                </View>
 
                 <View style={styles.itemsBox}>
                   {item.items?.map((i, idx) => (
@@ -218,6 +250,57 @@ export default function OwnerOrdersScreen() {
           }
         />
       )}
+
+      <Modal
+        visible={Boolean(rejectOrder)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setRejectOrder(null)}
+      >
+        <View style={styles.backdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>
+              Từ chối / Huỷ đơn #{rejectOrder?.id.slice(0, 8).toUpperCase()}
+            </Text>
+            <Text style={styles.modalDesc}>
+              Nếu khách đã thanh toán bằng Ví, Payment Service sẽ tự động hoàn tiền qua RabbitMQ Saga.
+            </Text>
+            <TextInput
+              style={styles.input}
+              value={rejectReason}
+              onChangeText={setRejectReason}
+              placeholder="Lý do (vd: Hết nguyên liệu, quán quá tải...)"
+              placeholderTextColor={COLORS.textLight}
+            />
+            <View style={styles.modalActions}>
+              <Pressable
+                style={[styles.modalBtn, { backgroundColor: COLORS.bg }]}
+                onPress={() => setRejectOrder(null)}
+              >
+                <Text style={{ color: COLORS.textMuted, fontWeight: '700' }}>Đóng</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.modalBtn, { backgroundColor: COLORS.danger }]}
+                disabled={Boolean(busyId)}
+                onPress={() =>
+                  rejectOrder &&
+                  void advanceStatus(
+                    rejectOrder.id,
+                    'cancelled',
+                    rejectReason.trim() || 'Nhà hàng từ chối đơn',
+                  )
+                }
+              >
+                {busyId === rejectOrder?.id ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <Text style={{ color: '#fff', fontWeight: '800' }}>Xác nhận huỷ</Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -273,4 +356,33 @@ const styles = StyleSheet.create({
   btnPrimaryText: { color: '#fff', fontWeight: '800', fontSize: 13 },
   btnDanger: { backgroundColor: COLORS.dangerSoft },
   btnDangerText: { color: COLORS.danger, fontWeight: '800', fontSize: 13 },
+  hintBanner: {
+    backgroundColor: COLORS.infoSoft,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#DBEAFE',
+  },
+  hintBannerText: { fontSize: 11, color: '#1E40AF', lineHeight: 16, fontWeight: '600' },
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: { backgroundColor: COLORS.card, borderRadius: 20, padding: 20, gap: 12 },
+  modalTitle: { fontSize: 17, fontWeight: '900', color: COLORS.text },
+  modalDesc: { fontSize: 12, color: COLORS.textMuted, lineHeight: 18 },
+  input: {
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 14,
+    color: COLORS.text,
+    backgroundColor: COLORS.bg,
+  },
+  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10 },
+  modalBtn: { paddingHorizontal: 18, paddingVertical: 11, borderRadius: 12, minWidth: 90, alignItems: 'center' },
 });

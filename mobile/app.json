@@ -5,9 +5,14 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "fooddelivery",
+    "scheme": [
+      "fooddelivery",
+      "com.googleusercontent.apps.857718285558-m27kgef89l0s1gkp9ptjeoql7ftcuhgm",
+      "com.googleusercontent.apps.857718285558-i723bqoflueb764go46ltu8pprvrcmpe"
+    ],
     "userInterfaceStyle": "light",
     "ios": {
+      "bundleIdentifier": "com.fooddelivery.platform",
       "icon": "./assets/expo.icon",
       "infoPlist": {
         "NSAppTransportSecurity": {

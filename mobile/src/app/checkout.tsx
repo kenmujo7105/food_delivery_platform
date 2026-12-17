@@ -35,10 +35,15 @@ export default function CheckoutScreen() {
   const [note, setNote] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('wallet');
   const [walletBalance, setWalletBalance] = useState<number | null>(null);
+  const [saveNewAddrToBook, setSaveNewAddrToBook] = useState(true);
+  const [toppingUpAmt, setToppingUpAmt] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const userId = user?.id ?? null;
+  const userRole = user?.role ?? null;
+
   useEffect(() => {
-    if (!user || user.role !== 'customer') return;
+    if (!userId || userRole !== 'customer') return;
     api
       .getWallet()
       .then((w) => setWalletBalance(w.balance))
@@ -47,23 +52,26 @@ export default function CheckoutScreen() {
       .listAddresses()
       .then((list) => {
         setSavedAddresses(list);
-        if (list.length > 0 && !selectedAddress) {
+        if (list.length > 0) {
           const def = list.find((a) => a.isDefault) || list[0];
-          setSelectedAddressId(def.id);
-          setSelectedAddress({
-            label: def.label,
-            formattedAddress: def.formattedAddress,
-            detail: def.detail || null,
-            latitude: def.latitude,
-            longitude: def.longitude,
-            placeId: def.placeId || null,
+          setSelectedAddress((prev) => {
+            if (prev) return prev;
+            setSelectedAddressId(def.id);
+            return {
+              label: def.label,
+              formattedAddress: def.formattedAddress,
+              detail: def.detail || null,
+              latitude: def.latitude,
+              longitude: def.longitude,
+              placeId: def.placeId || null,
+            };
           });
         }
       })
       .catch(() => {
         /* ignore */
       });
-  }, [user?.id]);
+  }, [userId, userRole]);
 
   if (!user || user.role !== 'customer') {
     return (
@@ -89,7 +97,22 @@ export default function CheckoutScreen() {
     );
   }
 
+  const minOrder = restaurant.minOrder ?? 0;
+  const belowMin = minOrder > 0 && subtotal < minOrder;
   const walletShort = paymentMethod === 'wallet' && walletBalance !== null && walletBalance < total;
+
+  const handleQuickTopUp = async (amount: number) => {
+    setToppingUpAmt(amount);
+    try {
+      const updated = await api.topUpWallet(amount);
+      setWalletBalance(updated.balance);
+      Alert.alert('Nạp ví thành công', `Số dư hiện tại: ${formatVnd(updated.balance)}`);
+    } catch (err: any) {
+      Alert.alert('Nạp ví thất bại', err?.message || 'Vui lòng thử lại');
+    } finally {
+      setToppingUpAmt(null);
+    }
+  };
 
   const selectSaved = (addr: UserAddress) => {
     setSelectedAddressId(addr.id);
@@ -105,6 +128,11 @@ export default function CheckoutScreen() {
 
   const handlePickedMapAddress = async (picked: MapAddressInput) => {
     setMapModalVisible(false);
+    if (!saveNewAddrToBook) {
+      setSelectedAddressId(null);
+      setSelectedAddress(picked);
+      return;
+    }
     try {
       const created = await api.addAddress(picked);
       const nextList = await api.listAddresses();
@@ -124,6 +152,10 @@ export default function CheckoutScreen() {
     }
     if (!/^[0-9+]{9,15}$/.test(phone.trim())) {
       Alert.alert('Số điện thoại chưa hợp lệ', 'Vui lòng nhập số điện thoại 9–15 chữ số.');
+      return;
+    }
+    if (belowMin) {
+      Alert.alert('Chưa đạt đơn tối thiểu', `Đơn tối thiểu của quán là ${formatVnd(minOrder)}.`);
       return;
     }
 
@@ -201,6 +233,30 @@ export default function CheckoutScreen() {
             </Pressable>
           )}
 
+          {selectedAddress && !selectedAddressId && (
+            <View style={styles.tempAddrBox}>
+              <Text style={styles.tempAddrTitle}>Vị trí chọn tạm cho đơn này</Text>
+              <Text style={styles.addrText}>{selectedAddress.formattedAddress}</Text>
+              {!!selectedAddress.detail && (
+                <Text style={styles.addrSub}>Chi tiết: {selectedAddress.detail}</Text>
+              )}
+            </View>
+          )}
+
+          <Pressable
+            style={styles.saveAddrToggle}
+            onPress={() => setSaveNewAddrToBook((v) => !v)}
+          >
+            <Ionicons
+              name={saveNewAddrToBook ? 'checkbox' : 'square-outline'}
+              size={18}
+              color={saveNewAddrToBook ? COLORS.primary : COLORS.textMuted}
+            />
+            <Text style={styles.saveAddrToggleText}>
+              Tự lưu vị trí mới chọn trên bản đồ vào Sổ địa chỉ
+            </Text>
+          </Pressable>
+
           <Text style={styles.label}>Số điện thoại *</Text>
           <TextInput
             style={styles.input}
@@ -272,10 +328,25 @@ export default function CheckoutScreen() {
           {walletShort && (
             <View style={styles.warnBox}>
               <Text style={styles.warnText}>
-                Số dư ví chưa đủ ({formatVnd(walletBalance)} &lt; {formatVnd(total)}). Nếu vẫn đặt
-                bằng ví, Payment Saga sẽ tự động huỷ đơn để minh hoạ giao dịch bù trừ — hoặc bạn có
-                thể nạp thêm tiền ở tab Ví.
+                Số dư ví hiện thiếu {formatVnd(total - (walletBalance ?? 0))}. Bạn có thể nạp nhanh
+                ngay bên dưới (hoặc vẫn đặt để demo Saga bù trừ tự huỷ):
               </Text>
+              <View style={styles.quickTopUpRow}>
+                {[100000, 200000, 500000].map((amt) => (
+                  <Pressable
+                    key={amt}
+                    style={styles.quickTopUpBtn}
+                    disabled={toppingUpAmt !== null}
+                    onPress={() => void handleQuickTopUp(amt)}
+                  >
+                    {toppingUpAmt === amt ? (
+                      <ActivityIndicator size="small" color={COLORS.success} />
+                    ) : (
+                      <Text style={styles.quickTopUpText}>+{formatVnd(amt)}</Text>
+                    )}
+                  </Pressable>
+                ))}
+              </View>
             </View>
           )}
 
@@ -316,10 +387,18 @@ export default function CheckoutScreen() {
           </View>
         </View>
 
+        {belowMin && (
+          <View style={styles.warnBox}>
+            <Text style={styles.warnText}>
+              Đơn hàng cần thêm {formatVnd(minOrder - subtotal)} để đạt mức tối thiểu {formatVnd(minOrder)}.
+            </Text>
+          </View>
+        )}
+
         <Pressable
-          style={[styles.orderBtn, (submitting || !selectedAddress) && { opacity: 0.7 }]}
+          style={[styles.orderBtn, (submitting || !selectedAddress || belowMin) && { opacity: 0.6 }]}
           onPress={handlePlaceOrder}
-          disabled={submitting || !selectedAddress}
+          disabled={submitting || !selectedAddress || belowMin}
         >
           {submitting ? (
             <ActivityIndicator color="#fff" />
@@ -443,8 +522,29 @@ const styles = StyleSheet.create({
   payOptionActive: { borderColor: COLORS.primary, backgroundColor: COLORS.primarySoft },
   payTitle: { fontSize: 14, fontWeight: '800', color: COLORS.text },
   paySub: { fontSize: 12, color: COLORS.textMuted, marginTop: 2 },
-  warnBox: { backgroundColor: COLORS.warningSoft, padding: 10, borderRadius: 10 },
+  warnBox: { backgroundColor: COLORS.warningSoft, padding: 12, borderRadius: 12, gap: 8 },
   warnText: { color: '#B45309', fontSize: 12, lineHeight: 17, fontWeight: '600' },
+  quickTopUpRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+  quickTopUpBtn: {
+    backgroundColor: COLORS.card,
+    borderWidth: 1,
+    borderColor: COLORS.success,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  quickTopUpText: { fontSize: 12, fontWeight: '800', color: COLORS.success },
+  tempAddrBox: {
+    backgroundColor: COLORS.successSoft,
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    borderRadius: 12,
+    padding: 12,
+    gap: 3,
+  },
+  tempAddrTitle: { fontSize: 12, fontWeight: '800', color: COLORS.success },
+  saveAddrToggle: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 2 },
+  saveAddrToggleText: { fontSize: 12, color: COLORS.textMuted, fontWeight: '600', flex: 1 },
   sumRow: { flexDirection: 'row', justifyContent: 'space-between' },
   sumLabel: { fontSize: 14, color: COLORS.textMuted },
   sumVal: { fontSize: 14, fontWeight: '700', color: COLORS.text },
