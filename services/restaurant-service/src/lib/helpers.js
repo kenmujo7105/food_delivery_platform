@@ -17,7 +17,8 @@ async function findMenuItem(id) {
 }
 
 const isAdmin = (user) => user?.role === 'admin';
-const isOwner = (user, restaurant) => user?.id && restaurant.ownerId === user.id;
+const isOwner = (user, restaurant) =>
+  user?.role === 'restaurant_owner' && Boolean(user?.id) && restaurant.ownerId === user.id;
 
 function assertCanManage(user, restaurant) {
   if (!isAdmin(user) && !isOwner(user, restaurant)) {

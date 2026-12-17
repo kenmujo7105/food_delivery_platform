@@ -7,6 +7,7 @@ function signAccessToken(accountRow, activeProfile, activeRoles) {
   const roles = Array.isArray(activeRoles) && activeRoles.length > 0 ? activeRoles : [role];
   return jwt.sign(
     {
+      tokenType: 'access',
       sub: accountRow.id,
       role,
       profileId: activeProfile?.id || null,
@@ -20,7 +21,7 @@ function signAccessToken(accountRow, activeProfile, activeRoles) {
 }
 
 function signScopedToken(payload, expiresIn) {
-  return jwt.sign(payload, config.jwtSecret, { expiresIn });
+  return jwt.sign({ tokenType: 'scoped', ...payload }, config.jwtSecret, { expiresIn });
 }
 
 function verifyScopedToken(token, expectedPurpose) {

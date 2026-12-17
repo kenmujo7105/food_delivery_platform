@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { z } = require('zod');
 const config = require('../config');
@@ -124,6 +125,14 @@ const googleCompleteSchema = z.object({
   role: selfServiceRoleSchema.optional(),
   roles: z.array(selfServiceRoleSchema).min(1).max(3).optional(),
 });
+
+function computePasswordFingerprint(userRow) {
+  return crypto
+    .createHash('sha256')
+    .update(String(userRow?.password_hash || 'no_password'))
+    .digest('hex')
+    .slice(0, 16);
+}
 
 /**
  * Cấp phiên đăng nhập (JWT + User object) cho đúng 1 vai trò active trên Account.
@@ -270,19 +279,28 @@ router.post('/register/send-otp', validate(registerBaseSchema), async (req, res)
     validateAddingRoles(existingRoles, requestedRoles);
 
     // Chống Account Takeover: yêu cầu xác thực đúng mật khẩu của tài khoản gốc trước khi gửi OTP add_role
-    if (existingAccount.password_hash) {
-      const passwordMatched = await bcrypt.compare(password, existingAccount.password_hash);
-      if (!passwordMatched) {
-        throw unauthorized(
-          'Email này đã có tài khoản gốc. Vui lòng nhập đúng mật khẩu hiện tại của tài khoản để đăng ký thêm vai trò (hoặc đăng nhập trước rồi kích hoạt trong Hồ sơ).',
-          {
-            code: 'EXISTING_ACCOUNT_PASSWORD_MISMATCH',
-            existingAccount: true,
-            existingRoles,
-            requestedRoles,
-          },
-        );
-      }
+    if (!existingAccount.password_hash) {
+      throw forbidden(
+        'Tài khoản này được tạo bằng Google và chưa thiết lập mật khẩu. Vui lòng đăng nhập bằng Google để kích hoạt thêm vai trò.',
+        {
+          code: 'GOOGLE_ACCOUNT_USE_OAUTH',
+          existingAccount: true,
+          existingRoles,
+          requestedRoles,
+        },
+      );
+    }
+    const passwordMatched = await bcrypt.compare(password, existingAccount.password_hash);
+    if (!passwordMatched) {
+      throw unauthorized(
+        'Email này đã có tài khoản gốc. Vui lòng nhập đúng mật khẩu hiện tại của tài khoản để đăng ký thêm vai trò (hoặc đăng nhập trước rồi kích hoạt trong Hồ sơ).',
+        {
+          code: 'EXISTING_ACCOUNT_PASSWORD_MISMATCH',
+          existingAccount: true,
+          existingRoles,
+          requestedRoles,
+        },
+      );
     }
 
     const otpRecord = await otps.createOtp({ email, purpose: 'add_role' });
@@ -388,10 +406,14 @@ router.post('/register/add-role', validate(addRoleToExistingSchema), async (req,
     throw forbidden('Tài khoản gốc đang bị khoá');
   }
 
-  if (existingAccount.password_hash) {
-    if (!password || !(await bcrypt.compare(password, existingAccount.password_hash))) {
-      throw unauthorized('Mật khẩu tài khoản gốc không chính xác');
-    }
+  if (!existingAccount.password_hash) {
+    throw forbidden(
+      'Tài khoản này được tạo bằng Google và chưa thiết lập mật khẩu. Vui lòng đăng nhập bằng Google để kích hoạt thêm vai trò.',
+      { code: 'GOOGLE_ACCOUNT_USE_OAUTH' },
+    );
+  }
+  if (!password || !(await bcrypt.compare(password, existingAccount.password_hash))) {
+    throw unauthorized('Mật khẩu tài khoản gốc không chính xác');
   }
 
   const currentProfiles = await roleProfiles.listByUserId(existingAccount.id);
@@ -527,11 +549,22 @@ router.post('/verify-reset-otp', validate(verifyResetOtpSchema), async (req, res
   if (!user) {
     throw notFound('Không tìm thấy tài khoản với email này');
   }
+  if (!user.is_active) {
+    throw forbidden('Tài khoản đã bị khoá');
+  }
 
   await otps.verifyOtp({ email, purpose: 'reset_password', code: otp, consume: true });
 
   const expiresInSeconds = 600;
-  const resetToken = signScopedToken({ purpose: 'reset_password', sub: user.id, email: user.email }, expiresInSeconds);
+  const resetToken = signScopedToken(
+    {
+      purpose: 'reset_password',
+      sub: user.id,
+      email: user.email,
+      pwFp: computePasswordFingerprint(user),
+    },
+    expiresInSeconds,
+  );
 
   res.json({
     message: 'Xác thực OTP thành công. Vui lòng nhập mật khẩu mới.',
@@ -555,6 +588,9 @@ router.post('/reset-password', validate(resetPasswordSchema), async (req, res) =
     const payload = verifyScopedToken(resetToken, 'reset_password');
     if (payload.email !== email || payload.sub !== user.id) {
       throw badRequest('Token đặt lại mật khẩu không khớp với tài khoản');
+    }
+    if (!payload.pwFp || payload.pwFp !== computePasswordFingerprint(user)) {
+      throw badRequest('Token đặt lại mật khẩu đã được sử dụng hoặc không còn hiệu lực');
     }
   } else {
     await otps.verifyOtp({ email, purpose: 'reset_password', code: otp, consume: true });

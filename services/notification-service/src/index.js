@@ -4,12 +4,14 @@ const morgan = require('morgan');
 const { connectRabbitMQ, getChannel, QUEUE_NAME } = require('./rabbitmq');
 
 const app = express();
-const PORT = process.env.PORT || 3005;
+const PORT = process.env.PORT || 3006;
 
 app.use(express.json());
 app.use(morgan('dev'));
 
 const notifications = [];
+const seenEventIds = [];
+const seenEventIdSet = new Set();
 
 const EVENT_MESSAGES = {
   'order.created': (d) => `Đơn mới tại ${d?.restaurantName || 'nhà hàng'} đang chờ thanh toán`,
@@ -86,6 +88,19 @@ async function startConsumers() {
     try {
       const content = JSON.parse(msg.content.toString());
       const { type, data, payload } = content;
+      const eventId = content.id || content.eventId || null;
+      if (eventId && seenEventIdSet.has(eventId)) {
+        channel.ack(msg);
+        return;
+      }
+      if (eventId) {
+        seenEventIdSet.add(eventId);
+        seenEventIds.push(eventId);
+        if (seenEventIds.length > 500) {
+          const oldest = seenEventIds.shift();
+          seenEventIdSet.delete(oldest);
+        }
+      }
       const eventData = data || payload || {};
       const recipients = [eventData.customerId, eventData.restaurantOwnerId, eventData.shipperId].filter(Boolean);
       const recipientRoles = {
@@ -97,6 +112,7 @@ async function startConsumers() {
 
       const notification = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        eventId,
         type,
         message: formatter ? formatter(eventData) : `Cập nhật sự kiện ${type}`,
         payload: eventData,
@@ -126,12 +142,19 @@ app.get('/openapi.json', (req, res) => res.json(OPENAPI_SPEC));
 app.get('/api/notifications', (req, res) => {
   const role = req.headers['x-user-role'];
   const userId = req.headers['x-user-id'];
-  if (role === 'admin' || !userId) {
+  if (!userId) {
+    return res.status(401).json({ error: { message: 'Authentication required' } });
+  }
+  if (role === 'admin') {
     return res.json(notifications);
   }
-  const filtered = notifications.filter(
-    (n) => !n.recipients || n.recipients.length === 0 || n.recipients.includes(userId),
-  );
+  const filtered = notifications.filter((n) => {
+    if (!n.recipients || n.recipients.length === 0) return true;
+    if (role && n.recipientRoles && Object.keys(n.recipientRoles).length > 0) {
+      return n.recipientRoles[role] === userId;
+    }
+    return n.recipients.includes(userId);
+  });
   res.json(filtered);
 });
 
@@ -165,6 +188,7 @@ async function startServer() {
     });
   } catch (error) {
     console.error('Failed to start Notification Service:', error);
+    process.exit(1);
   }
 }
 

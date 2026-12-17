@@ -67,6 +67,21 @@ const roleStatusSchema = z.object({
   status: z.enum(['active', 'pending_verification', 'suspended']),
 });
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function assertUuid(id) {
+  if (!UUID_RE.test(String(id || ''))) throw notFound('User not found');
+}
+
+async function requireActiveAccount(req, res, next) {
+  const account = await users.findById(req.user.id);
+  if (!account) throw notFound('User not found');
+  if (!account.is_active) throw forbidden('Tài khoản đã bị khoá');
+  req.account = account;
+  next();
+}
+
+router.use('/me', requireActiveAccount);
+
 router.get('/me', async (req, res) => {
   const user = await users.findById(req.user.id);
   if (!user) throw notFound('User not found');
@@ -209,6 +224,7 @@ router.get('/', requireRole('admin'), validate(listSchema, 'query'), async (req,
 });
 
 router.patch('/:id/status', requireRole('admin'), validate(statusSchema), async (req, res) => {
+  assertUuid(req.params.id);
   if (req.params.id === req.user.id && !req.validated.isActive) {
     throw badRequest('Không thể tự khoá tài khoản quản trị của chính mình');
   }
@@ -218,6 +234,7 @@ router.patch('/:id/status', requireRole('admin'), validate(statusSchema), async 
 });
 
 router.patch('/:id/roles/:role/status', requireRole('admin'), validate(roleStatusSchema), async (req, res) => {
+  assertUuid(req.params.id);
   const parsedRole = anyRoleSchema.safeParse(req.params.role);
   if (!parsedRole.success) throw badRequest('Vai trò không hợp lệ');
   if (req.params.id === req.user.id && parsedRole.data === 'admin' && req.validated.status !== 'active') {

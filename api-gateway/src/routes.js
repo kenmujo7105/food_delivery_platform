@@ -32,7 +32,7 @@ const publicRoutes = [
     pattern:
       /^\/api\/auth\/(login|select-role|register|register\/send-otp|register\/add-role|forgot-password|verify-reset-otp|reset-password|google|google\/complete)\/?$/,
   },
-  { method: 'GET', pattern: /^\/api\/restaurants(\/[^/]+(\/menu)?)?\/?$/ },
+  { method: 'GET', pattern: /^\/api\/restaurants(\/(?!mine(?:\/|$))[^/]+(\/menu)?)?\/?$/ },
 ];
 
 /** Danh sách service hiển thị trên Swagger tổng hợp & health dashboard. */

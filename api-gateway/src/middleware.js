@@ -34,6 +34,15 @@ function authenticate(req, res, next) {
 
   try {
     const payload = jwt.verify(token, config.jwtSecret);
+    if (
+      !payload ||
+      payload.purpose ||
+      (payload.tokenType && payload.tokenType !== 'access') ||
+      !payload.sub ||
+      !payload.role
+    ) {
+      return res.status(401).json({ error: { message: 'Invalid token' } });
+    }
     req.headers['x-user-id'] = payload.sub;
     req.headers['x-user-role'] = payload.role;
     req.headers['x-user-email'] = payload.email;
