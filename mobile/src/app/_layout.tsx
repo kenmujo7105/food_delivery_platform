@@ -1,16 +1,52 @@
-import React from 'react';
-import { Stack } from 'expo-router';
+import React, { useEffect } from 'react';
+import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { AuthProvider } from '@/context/AuthContext';
+import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { CartProvider } from '@/context/CartContext';
+import { getHomeRouteForRole } from '@/components/SharedProfileScreen';
 import { COLORS } from '@/constants/foodTheme';
+
+const ROLE_SEGMENT_MAP: Record<string, string> = {
+  '(customer)': 'customer',
+  '(owner)': 'restaurant_owner',
+  '(shipper)': 'shipper',
+  '(admin)': 'admin',
+};
+
+function AuthNavigationGuard() {
+  const { user, isLoading } = useAuth();
+  const segments = useSegments();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (isLoading) return;
+    const rootSegment = segments[0] as string | undefined;
+    if (!rootSegment) return;
+
+    const isAuthGroup = rootSegment === '(auth)';
+    if (!user) {
+      if (!isAuthGroup) {
+        router.replace('/(auth)/login');
+      }
+      return;
+    }
+
+    const expectedRole = ROLE_SEGMENT_MAP[rootSegment];
+    if (expectedRole && user.role !== expectedRole) {
+      router.replace(getHomeRouteForRole(user.role));
+    }
+  }, [user, isLoading, segments, router]);
+
+  return null;
+}
 
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
         <CartProvider>
+          <AuthNavigationGuard />
           <StatusBar style="dark" />
           <Stack
             screenOptions={{

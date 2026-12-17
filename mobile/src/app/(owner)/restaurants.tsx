@@ -241,6 +241,9 @@ export default function OwnerRestaurantsScreen() {
         .split(',')
         .map((c) => c.trim())
         .filter(Boolean);
+      const parsedFee = parseInt(restFee, 10);
+      const parsedMin = parseInt(restMinOrder, 10);
+      const parsedEst = parseInt(restEstMin, 10);
       const payload = {
         name: restName.trim(),
         description: restDesc.trim() || undefined,
@@ -250,9 +253,9 @@ export default function OwnerRestaurantsScreen() {
         longitude: restMapAddr.longitude,
         placeId: restMapAddr.placeId || null,
         phone: restPhone.trim() || undefined,
-        deliveryFee: Math.max(0, parseInt(restFee, 10) || 15000),
-        minOrder: Math.max(0, parseInt(restMinOrder, 10) || 0),
-        estimatedDeliveryMinutes: Math.min(180, Math.max(5, parseInt(restEstMin, 10) || 25)),
+        deliveryFee: Number.isNaN(parsedFee) ? 15000 : Math.max(0, parsedFee),
+        minOrder: Number.isNaN(parsedMin) ? 0 : Math.max(0, parsedMin),
+        estimatedDeliveryMinutes: Math.min(180, Math.max(5, Number.isNaN(parsedEst) ? 25 : parsedEst)),
       };
       if (editingRest) {
         await api.updateRestaurant(editingRest.id, payload);
