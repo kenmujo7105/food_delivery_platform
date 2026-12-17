@@ -5,11 +5,11 @@ const { badRequest, unauthorized } = require('./errors');
 let client = null;
 
 function getClient() {
-  if (!config.googleClientId) {
+  if (!config.googleClientIds || config.googleClientIds.length === 0) {
     throw badRequest('Đăng nhập Google chưa được cấu hình (thiếu GOOGLE_CLIENT_ID trên máy chủ)');
   }
   if (!client) {
-    client = new OAuth2Client(config.googleClientId);
+    client = new OAuth2Client(config.googleClientIds[0]);
   }
   return client;
 }
@@ -19,7 +19,7 @@ async function verifyGoogleIdToken(idToken) {
   try {
     const ticket = await oauthClient.verifyIdToken({
       idToken,
-      audience: config.googleClientId,
+      audience: config.googleClientIds,
     });
     const payload = ticket.getPayload();
     if (!payload || !payload.sub || !payload.email) {

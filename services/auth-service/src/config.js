@@ -1,3 +1,8 @@
+const googleClientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
+const googleAndroidClientId = (process.env.GOOGLE_ANDROID_CLIENT_ID || '').trim();
+const googleIosClientId = (process.env.GOOGLE_IOS_CLIENT_ID || '').trim();
+const googleClientIds = [...new Set([googleClientId, googleAndroidClientId, googleIosClientId].filter(Boolean))];
+
 module.exports = {
   serviceName: process.env.SERVICE_NAME || 'auth-service',
   serviceHost: process.env.SERVICE_HOST || 'localhost',
@@ -6,7 +11,10 @@ module.exports = {
   databaseUrl: process.env.DATABASE_URL || 'postgres://postgres:postgres@localhost:5432/auth_db',
   jwtSecret: process.env.JWT_SECRET || 'dev_secret_change_me',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '1d',
-  googleClientId: (process.env.GOOGLE_CLIENT_ID || '').trim(),
+  googleClientId,
+  googleAndroidClientId,
+  googleIosClientId,
+  googleClientIds,
   otp: {
     ttlSeconds: Number(process.env.OTP_TTL_SECONDS || 300),
     resendCooldownSeconds: Number(process.env.OTP_RESEND_COOLDOWN_SECONDS || 60),

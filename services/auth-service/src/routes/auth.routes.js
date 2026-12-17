@@ -240,7 +240,9 @@ async function buildLoginResponse(accountRow, { preferredRole, selectRolePrompt 
 router.get('/config', (req, res) => {
   res.json({
     googleClientId: config.googleClientId || null,
-    googleEnabled: Boolean(config.googleClientId),
+    googleAndroidClientId: config.googleAndroidClientId || null,
+    googleIosClientId: config.googleIosClientId || null,
+    googleEnabled: config.googleClientIds.length > 0,
     mapProvider: 'openstreetmap',
     otpEmailConfigured: isSmtpConfigured(),
     roleRules: {
