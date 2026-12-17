@@ -59,7 +59,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // Khách huỷ đơn
-router.post('/:id/cancel', requireRole('customer', 'admin'), validate(z.object({ reason: z.string().max(500).optional() })), async (req, res) => {
+router.post('/:id/cancel', requireRole('customer', 'admin'), validate(z.object({ reason: z.string().max(500).optional() }).default({})), async (req, res) => {
   res.json(await orderService.changeStatus(req.user, req.params.id, 'cancelled', req.validated.reason));
 });
 

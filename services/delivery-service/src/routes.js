@@ -92,7 +92,7 @@ router.get('/', async (req, res) => {
  */
 router.patch('/:id/status', async (req, res) => {
   const deliveryId = parseInt(req.params.id, 10);
-  const { status } = req.body;
+  const { status } = req.body || {};
   const actorId = req.headers['x-user-id'] || null;
   const actorRole = req.headers['x-user-role'];
 

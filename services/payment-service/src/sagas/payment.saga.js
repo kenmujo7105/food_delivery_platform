@@ -41,12 +41,21 @@ const paymentEvent = (p, extra = {}) => ({
   ...extra,
 });
 
+const beforeTx = {
+  'order.created': async (data) => {
+    // Thực hiện độ trễ giả lập BÊN NGOÀI DB transaction để không chiếm giữ kết nối PG pool
+    if (config.processingDelayMs > 0) {
+      const { rowCount } = await require('../db').query('SELECT 1 FROM payments WHERE order_id = $1', [data.orderId]);
+      if (rowCount === 0) await sleep(config.processingDelayMs);
+    }
+  },
+};
+
 const handlers = {
   'order.created': async (client, data) => {
     // Đã có bản ghi (sự kiện trùng hoặc đơn đã bị huỷ trước đó) -> bỏ qua
     if (await lockPayment(client, data.orderId)) return;
 
-    if (config.processingDelayMs > 0) await sleep(config.processingDelayMs);
     const base = { orderId: data.orderId, customerId: data.customerId, amount: data.total, method: data.paymentMethod };
 
     if (data.paymentMethod === 'cod') {
@@ -111,4 +120,4 @@ const handlers = {
 
 const ROUTING_KEYS = ['order.created', 'order.cancelled', 'order.delivered'];
 
-module.exports = { handlers, ROUTING_KEYS };
+module.exports = { handlers, beforeTx, ROUTING_KEYS };

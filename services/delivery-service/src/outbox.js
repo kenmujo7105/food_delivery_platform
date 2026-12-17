@@ -1,7 +1,11 @@
 const { pool } = require('./db');
 const { getChannel, EXCHANGE_NAME } = require('./rabbitmq');
 
+let isProcessing = false;
+
 async function processOutbox() {
+  if (isProcessing) return;
+  isProcessing = true;
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -49,6 +53,7 @@ async function processOutbox() {
     console.error('Error processing delivery outbox:', err);
   } finally {
     client.release();
+    isProcessing = false;
   }
 }
 

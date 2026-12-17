@@ -1,4 +1,5 @@
 const express = require('express');
+const { isValidObjectId } = require('mongoose');
 const { z } = require('zod');
 const { MenuItem } = require('../models');
 const { validate } = require('../middleware');
@@ -32,12 +33,24 @@ router.post('/orders/validate-items', validate(validateItemsSchema), async (req,
   if (restaurant.status !== 'approved') throw badRequest('Restaurant is not available');
   if (!restaurant.isOpen) throw badRequest('Restaurant is currently closed');
 
-  const ids = items.map((i) => i.menuItemId);
-  const menuItems = await MenuItem.find({ _id: { $in: ids }, restaurantId: restaurant._id });
+  const mergedMap = new Map();
+  for (const { menuItemId, quantity } of items) {
+    mergedMap.set(menuItemId, (mergedMap.get(menuItemId) || 0) + quantity);
+  }
+  const normalizedItems = [...mergedMap.entries()].map(([menuItemId, quantity]) => ({ menuItemId, quantity }));
+  const qtyErrors = normalizedItems
+    .filter((i) => i.quantity > 50)
+    .map((i) => ({ menuItemId: i.menuItemId, message: 'Maximum quantity per item is 50' }));
+  if (qtyErrors.length) throw badRequest('Some items are invalid', qtyErrors);
+
+  const validIds = normalizedItems.map((i) => i.menuItemId).filter((id) => isValidObjectId(id));
+  const menuItems = validIds.length
+    ? await MenuItem.find({ _id: { $in: validIds }, restaurantId: restaurant._id })
+    : [];
   const byId = new Map(menuItems.map((m) => [m._id.toString(), m]));
 
   const errors = [];
-  const lines = items.map(({ menuItemId, quantity }) => {
+  const lines = normalizedItems.map(({ menuItemId, quantity }) => {
     const m = byId.get(menuItemId);
     if (!m) errors.push({ menuItemId, message: 'Item not found in this restaurant' });
     else if (!m.isAvailable) errors.push({ menuItemId, message: `${m.name} is sold out` });

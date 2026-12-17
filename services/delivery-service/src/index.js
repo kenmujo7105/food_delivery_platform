@@ -4,8 +4,8 @@ const morgan = require('morgan');
 const cors = require('cors');
 const swaggerUi = require('swagger-ui-express');
 const swaggerJsdoc = require('swagger-jsdoc');
-const { initDb } = require('./db');
-const { connectRabbitMQ } = require('./rabbitmq');
+const { pool, initDb } = require('./db');
+const { connectRabbitMQ, isConnected } = require('./rabbitmq');
 const { startOutboxWorker } = require('./outbox');
 const { startSagaConsumers } = require('./saga');
 const routes = require('./routes');
@@ -37,12 +37,34 @@ const swaggerSpec = swaggerJsdoc(swaggerOptions);
 app.get('/openapi.json', (req, res) => res.json(swaggerSpec));
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 
-// Health check for Consul
-app.get('/health', (req, res) => res.status(200).json({ status: 'UP' }));
+// Health check for Consul & API Gateway
+app.get('/health', async (req, res) => {
+  let dbUp = false;
+  try {
+    await pool.query('SELECT 1');
+    dbUp = true;
+  } catch {
+    dbUp = false;
+  }
+  const mqUp = isConnected();
+  const ok = dbUp && mqUp;
+  res.status(ok ? 200 : 503).json({
+    status: ok ? 'UP' : 'DOWN',
+    service: 'delivery-service',
+    db: dbUp ? 'UP' : 'DOWN',
+    rabbitmq: mqUp ? 'UP' : 'DOWN',
+  });
+});
 
 // Tracking routes (phải mount trước routes.js vì cho phép Customer xem /track/:orderId và /config)
 app.use('/api/deliveries', trackingRoutes);
 app.use('/api/deliveries', routes);
+
+app.use((err, req, res, _next) => {
+  console.error('[delivery-service] Unhandled error:', err);
+  const status = err?.status || (err?.type === 'entity.parse.failed' ? 400 : 500);
+  res.status(status).json({ error: { message: status === 400 ? 'Invalid request body' : 'Internal server error' } });
+});
 
 async function startServer() {
   try {

@@ -19,15 +19,22 @@ async function lockWallet(client, userId) {
 }
 
 /** Cộng/trừ tiền và ghi sổ giao dịch. Phải gọi trong transaction. */
-async function changeBalance(client, userId, amount, { type, reference, description }) {
+async function changeBalance(client, userId, amount, { type, reference, description, idempotencyKey }) {
   const wallet = await lockWallet(client, userId);
+  if (idempotencyKey) {
+    const existing = await client.query(
+      'SELECT 1 FROM wallet_transactions WHERE user_id = $1 AND idempotency_key = $2',
+      [userId, idempotencyKey],
+    );
+    if (existing.rowCount > 0) return wallet.balance;
+  }
   const balanceAfter = wallet.balance + amount;
   if (balanceAfter < 0) throw badRequest('Insufficient wallet balance');
   await client.query('UPDATE wallets SET balance = $2, updated_at = NOW() WHERE user_id = $1', [userId, balanceAfter]);
   await client.query(
-    `INSERT INTO wallet_transactions (user_id, amount, balance_after, type, reference, description)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
-    [userId, amount, balanceAfter, type, reference || null, description || null],
+    `INSERT INTO wallet_transactions (user_id, amount, balance_after, type, reference, description, idempotency_key)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [userId, amount, balanceAfter, type, reference || null, description || null, idempotencyKey || null],
   );
   return balanceAfter;
 }
@@ -41,9 +48,17 @@ async function getWallet(userId) {
   return { userId, balance: w[0].balance, updatedAt: w[0].updated_at, transactions: tx.map(toWalletTx) };
 }
 
-async function topUp(userId, amount) {
+async function topUp(userId, amount, idempotencyKey) {
+  const cleanKey =
+    typeof idempotencyKey === 'string' && idempotencyKey.trim()
+      ? idempotencyKey.trim().slice(0, 120)
+      : null;
   await db.withTransaction((client) =>
-    changeBalance(client, userId, amount, { type: 'top_up', description: 'Nạp tiền vào ví (giả lập)' }),
+    changeBalance(client, userId, amount, {
+      type: 'top_up',
+      description: 'Nạp tiền vào ví (giả lập)',
+      idempotencyKey: cleanKey,
+    }),
   );
   return getWallet(userId);
 }

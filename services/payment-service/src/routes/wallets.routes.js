@@ -15,7 +15,7 @@ router.post(
   '/me/top-up',
   validate(z.object({ amount: z.number().int().min(10000).max(10000000) })),
   async (req, res) => {
-    res.json(await wallet.topUp(req.user.id, req.validated.amount));
+    res.json(await wallet.topUp(req.user.id, req.validated.amount, req.header('idempotency-key')));
   },
 );
 

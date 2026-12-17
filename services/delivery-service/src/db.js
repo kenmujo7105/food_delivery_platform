@@ -27,7 +27,7 @@ async function initDb() {
         restaurant_address TEXT,
         restaurant_name TEXT,
         customer_phone VARCHAR(30),
-        total INT,
+        total BIGINT,
         payment_method VARCHAR(20),
         order_status VARCHAR(50) DEFAULT 'confirmed',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -46,7 +46,16 @@ async function initDb() {
 
       ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS restaurant_name TEXT;
       ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS customer_phone VARCHAR(30);
-      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS total INT;
+      ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS total BIGINT;
+      DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'deliveries' AND column_name = 'total' AND data_type = 'integer'
+        ) THEN
+          ALTER TABLE deliveries ALTER COLUMN total TYPE BIGINT;
+        END IF;
+      END $$;
       ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20);
       ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS order_status VARCHAR(50) DEFAULT 'confirmed';
       ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS customer_lat DOUBLE PRECISION;
@@ -71,6 +80,7 @@ async function initDb() {
         status VARCHAR(20) DEFAULT 'pending',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
+      CREATE INDEX IF NOT EXISTS idx_delivery_outbox_pending ON outbox (created_at) WHERE status = 'pending';
 
       CREATE TABLE IF NOT EXISTS processed_events (
         event_id UUID PRIMARY KEY,

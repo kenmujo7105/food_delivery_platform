@@ -83,18 +83,32 @@ async function handleEvent(msg) {
         ]
       );
       console.log(`[Saga] delivery created for order ${orderId}`);
-    } else if (type === 'order.preparing' || type === 'order.ready_for_pickup') {
-      const { orderId, status } = payload;
-      const nextOrderStatus = status || type.replace('order.', '');
-      await client.query(
-        `UPDATE deliveries SET order_status = $1, updated_at = CURRENT_TIMESTAMP WHERE order_id = $2`,
-        [nextOrderStatus, orderId]
-      );
-    } else if (type === 'order.cancelled') {
-      // If order is cancelled, we might need to cancel delivery
+    } else if (type === 'order.preparing') {
       const { orderId } = payload;
       await client.query(
-        `UPDATE deliveries SET status = 'failed', order_status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE order_id = $1`,
+        `UPDATE deliveries
+         SET order_status = 'preparing', updated_at = CURRENT_TIMESTAMP
+         WHERE order_id = $1 AND order_status = 'confirmed'`,
+        [orderId]
+      );
+    } else if (type === 'order.ready_for_pickup') {
+      const { orderId } = payload;
+      await client.query(
+        `UPDATE deliveries
+         SET order_status = 'ready_for_pickup', updated_at = CURRENT_TIMESTAMP
+         WHERE order_id = $1 AND order_status IN ('confirmed', 'preparing')`,
+        [orderId]
+      );
+    } else if (type === 'order.cancelled') {
+      // Huỷ phiếu giao nếu chưa giao thành công; nếu đến trước order.confirmed thì ghi tombstone để chặn mở lại
+      const { orderId } = payload;
+      await client.query(
+        `INSERT INTO deliveries (order_id, status, order_status)
+         VALUES ($1, 'failed', 'cancelled')
+         ON CONFLICT (order_id) DO UPDATE SET
+           status = CASE WHEN deliveries.status = 'delivered' THEN 'delivered' ELSE 'failed' END,
+           order_status = CASE WHEN deliveries.status = 'delivered' THEN deliveries.order_status ELSE 'cancelled' END,
+           updated_at = CURRENT_TIMESTAMP`,
         [orderId]
       );
       console.log(`[Saga] delivery cancelled for order ${orderId}`);
@@ -105,8 +119,11 @@ async function handleEvent(msg) {
   } catch (error) {
     await client.query('ROLLBACK');
     console.error(`Error processing event ${eventId}:`, error);
-    // Reject and let it go to DLX
-    channel.nack(msg, false, false);
+    if (!msg.fields.redelivered) {
+      channel.nack(msg, false, true);
+    } else {
+      channel.nack(msg, false, false);
+    }
   } finally {
     client.release();
   }

@@ -15,7 +15,11 @@ async function start() {
   await seed();
   await rabbitmq.connect();
 
-  await rabbitmq.subscribe(`${config.serviceName}.events`, saga.ROUTING_KEYS, createEventHandler(saga.handlers));
+  await rabbitmq.subscribe(
+    `${config.serviceName}.events`,
+    saga.ROUTING_KEYS,
+    createEventHandler(saga.handlers, { beforeTx: saga.beforeTx }),
+  );
   const stopRelay = outbox.startRelay();
 
   const server = app.listen(config.port, () => {

@@ -19,6 +19,10 @@ async function migrate() {
       created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS idx_wallet_tx_user ON wallet_transactions(user_id, id DESC);
+    ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(120);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_tx_idempotency
+      ON wallet_transactions(user_id, idempotency_key)
+      WHERE idempotency_key IS NOT NULL;
 
     CREATE TABLE IF NOT EXISTS payments (
       id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),

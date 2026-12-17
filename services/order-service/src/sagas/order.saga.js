@@ -91,7 +91,7 @@ const handlers = {
   /** Shipper được gán cho đơn – lưu lại để shipper xem được chi tiết đơn */
   'delivery.assigned': async (client, data) => {
     const row = await lockOrder(client, data.orderId);
-    if (!row) return;
+    if (!row || ['delivered', 'cancelled'].includes(row.status)) return;
     const updated = await orders.update(client, row.id, { shipperId: data.shipperId });
     await orders.addHistory(client, row.id, row.status, 'system', 'Đã tìm được shipper');
     await addToOutbox(client, 'order.shipper_assigned', { orderId: updated.id, shipperId: data.shipperId, customerId: updated.customer_id });

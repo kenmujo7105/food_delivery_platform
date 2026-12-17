@@ -9,10 +9,19 @@ const db = require('../db');
  *
  * handlers: { 'payment.succeeded': async (client, data, event) => {...}, ... }
  */
-function createEventHandler(handlers) {
+function createEventHandler(handlers, { beforeTx } = {}) {
   return async (event) => {
     const handler = handlers[event.type];
     if (!handler) return;
+
+    if (beforeTx?.[event.type]) {
+      const { rowCount } = await db.query('SELECT 1 FROM processed_events WHERE event_id = $1', [event.id]);
+      if (rowCount > 0) {
+        console.log(`[events] skip duplicate ${event.type} ${event.id}`);
+        return;
+      }
+      await beforeTx[event.type](event.data, event);
+    }
 
     await db.withTransaction(async (client) => {
       const { rowCount } = await client.query(
